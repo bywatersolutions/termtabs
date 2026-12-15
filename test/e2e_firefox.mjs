@@ -184,7 +184,7 @@ async function check(name, body) {
 const profile = mkdtempSync(path.join(tmpdir(), "termtabs-e2e-firefox-"));
 const preferences = {
     // Pins the extension's moz-extension UUID so the test knows its page URLs
-    "extensions.webextensions.uuids": JSON.stringify({ "termtabs@localhost": extensionUuid }),
+    "extensions.webextensions.uuids": JSON.stringify({ "termtabs@bywatersolutions.com": extensionUuid }),
     "browser.shell.checkDefaultBrowser": false,
     "browser.aboutwelcome.enabled": false,
     "datareporting.policy.dataSubmissionEnabled": false,

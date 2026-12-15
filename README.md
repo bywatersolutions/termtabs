@@ -29,43 +29,49 @@ vim, tmux, htop, colors, mouse support and resizing.
 - Python 3.9 or newer at `/usr/bin/python3`. On macOS that comes with the Command Line Tools
   (`xcode-select --install`).
 - Firefox 142 or newer, or Chrome, Chromium or Brave
-- Node.js and npm, to fetch xterm.js when installing from source
+- Node.js and npm, only to run the extension from source
 - tmux, only for tmux sessions
 
 ## Install
 
+TermTabs has two parts: the browser extension, and the host, a small Python program the extension starts to
+run your shell. Both come from the [latest release](https://github.com/bywatersolutions/termtabs/releases/latest).
+
+### 1. The host
+
+Download the release's source code archive and unpack it, or clone the repository, then run the installer
+from that folder:
+
 ```sh
-git clone https://github.com/kylemhall/termtabs.git
+git clone https://github.com/bywatersolutions/termtabs.git
 cd termtabs
-npm install      # fetches xterm.js into extension/vendor
 ./install.sh     # registers the host with Firefox, Chrome, Chromium and Brave
 ```
 
-`install.sh` writes a small manifest that tells each browser where the host lives. Rerun it if you move the
-folder, and run it again after installing a new browser.
+`install.sh` writes a small manifest that tells each browser where the host lives, so keep the folder where
+it is. Rerun it if you move the folder, and again after installing a new browser.
 
-### Firefox
+### 2. The extension
 
-- **Try it:** `npm run start:firefox` starts Firefox with a throwaway profile, loads the extension and
-  opens a terminal tab.
-- **Temporary install in your own profile:** open `about:debugging#/runtime/this-firefox`, choose
-  *Load Temporary Add-on* and pick `extension/manifest.json`. Firefox removes it when it restarts.
-- **Permanent install:** release Firefox only installs signed extensions. Sign your build as an unlisted
-  (self-distributed) add-on, which sends it to Mozilla for automated signing without publishing it:
+- **Firefox:** download `termtabs-firefox-<version>.xpi` from the release and open it in Firefox. It is
+  signed by Mozilla, so it stays installed. To update, install a newer release's `.xpi` the same way.
+- **Chrome, Chromium and Brave:** download `termtabs-chrome-<version>.zip` from the release and unzip it
+  somewhere it can stay. Open `chrome://extensions` (or `brave://extensions`), turn on *Developer mode*,
+  choose *Load unpacked* and pick the unzipped folder. The manifest's `key` keeps the extension ID fixed at
+  `bbcnjlhfcooaheameeeielbgodgdokbb`, which is the ID `install.sh` allows to start the host.
 
-  ```sh
-  WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox
-  ```
+### From source
 
-  The key pair comes from https://addons.mozilla.org/developers/addon/api/key/. Open the `.xpi` it writes to
-  `web-ext-artifacts/` in Firefox. Firefox Developer Edition and ESR can instead skip signing by setting
-  `xpinstall.signatures.required` to `false` in `about:config`.
+Running the extension from a clone needs Node.js and npm to fetch xterm.js:
 
-### Chrome, Chromium and Brave
+```sh
+npm install      # fetches xterm.js into extension/vendor
+```
 
-Open `chrome://extensions` (or `brave://extensions`), turn on *Developer mode*, choose *Load unpacked* and
-pick the `extension` folder. The manifest's `key` keeps the extension ID fixed at
-`bbcnjlhfcooaheameeeielbgodgdokbb`, which is the ID `install.sh` allows to start the host.
+- **Firefox:** `npm run start:firefox` starts Firefox with a throwaway profile, loads the extension and
+  opens a terminal tab. To load it into your own profile until Firefox restarts, open
+  `about:debugging#/runtime/this-firefox`, choose *Load Temporary Add-on* and pick `extension/manifest.json`.
+- **Chrome, Chromium and Brave:** *Load unpacked* as above, picking the `extension` folder.
 
 ### Linux notes
 
@@ -150,4 +156,5 @@ Remove the extension from the browser, then remove the host manifests:
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Bundles xterm.js and its addons, which are MIT licensed.
+Copyright 2026 ByWater Solutions. GPL-3.0-or-later, see [LICENSE](LICENSE). Bundles xterm.js and its
+addons, which are MIT licensed.

@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  release:
+    name: Build, sign and release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - name: Set the version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          npm version "$version" --no-git-tag-version --allow-same-version
+          jq --arg version "$version" '.version = $version' extension/manifest.json > manifest.json.tmp
+          mv manifest.json.tmp extension/manifest.json
+
+      - name: Build the Chrome zip
+        run: |
+          npm run build
+          mkdir dist
+          mv "web-ext-artifacts/termtabs-${{ steps.version.outputs.version }}.zip" "dist/termtabs-chrome-${{ steps.version.outputs.version }}.zip"
+
+      # Unlisted: Mozilla signs it so release Firefox installs it, without listing it on addons.mozilla.org
+      - name: Sign the Firefox add-on
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_SIGN_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_SIGN_SECRET }}
+        run: |
+          npx web-ext sign --channel=unlisted --artifacts-dir signed
+          mv signed/*.xpi "dist/termtabs-firefox-${{ steps.version.outputs.version }}.xpi"
+
+      - name: Take the release notes from the changelog
+        run: awk '/^## \[Unreleased\]/ { found = 1; next } found && /^## \[/ { exit } found' CHANGELOG.md > release-notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: release-notes.md
+
+  changelog:
+    name: Update changelog
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Move the Unreleased changelog entries under this release
+        uses: bywatersolutions/github-action-keepachangelog-release@v1
+        with:
+          release-tag: ${{ github.ref_name }}

@@ -4,6 +4,15 @@
   "private": true,
   "description": "A local terminal in a browser tab, via an extension and a native messaging host",
   "license": "GPL-3.0-or-later",
+  "author": "ByWater Solutions",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bywatersolutions/termtabs.git"
+  },
+  "homepage": "https://github.com/bywatersolutions/termtabs#readme",
+  "bugs": {
+    "url": "https://github.com/bywatersolutions/termtabs/issues"
+  },
   "scripts": {
     "postinstall": "mkdir -p extension/vendor && cp node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.css node_modules/@xterm/addon-fit/lib/addon-fit.js node_modules/@xterm/addon-search/lib/addon-search.js node_modules/@xterm/addon-web-links/lib/addon-web-links.js extension/vendor/",
     "start:firefox": "web-ext run",

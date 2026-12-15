@@ -71,7 +71,7 @@ EOF
     echo "Wrote $dir/$manifest_name"
 }
 
-write_manifest "$firefox_dir" '"allowed_extensions": ["termtabs@localhost"]'
+write_manifest "$firefox_dir" '"allowed_extensions": ["termtabs@bywatersolutions.com"]'
 
 # Only browsers that have been run, so this doesn't create folders for browsers that aren't installed
 for profile_dir in "${chromium_profile_dirs[@]}"; do
