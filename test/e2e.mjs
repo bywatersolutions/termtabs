@@ -1,0 +1,548 @@
+#!/usr/bin/env node
+// End-to-end checks of the extension in a Chromium browser, driven over the DevTools protocol with trusted
+// keyboard and mouse input. Needs a browser that still honors --load-extension: Brave, Chromium or Chrome for
+// Testing (branded Chrome ignores it). Set BROWSER to its binary; screenshots go to SCREENSHOT_DIR when set.
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const repo = path.resolve(import.meta.dirname, "..");
+const isMac = process.platform === "darwin";
+const browserPath =
+    process.env.BROWSER ?? (isMac ? "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" : "brave-browser");
+const screenshotDir = process.env.SCREENSHOT_DIR;
+const debuggingPort = 9333;
+const extensionId = "bbcnjlhfcooaheameeeielbgodgdokbb";
+const terminalUrl = `chrome-extension://${extensionId}/terminal.html`;
+const optionsUrl = `chrome-extension://${extensionId}/options.html`;
+const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
+
+// DevTools protocol modifier bits
+const CTRL = 2;
+const META = 4;
+const SHIFT = 8;
+
+const SCREEN_TEXT = `(() => {
+    const buffer = term.buffer.active;
+    const lines = [];
+    for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i).translateToString(true));
+    return lines.join("\\n");
+})()`;
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const pageErrors = [];
+const results = [];
+
+class Connection {
+    static async open(url) {
+        const socket = new WebSocket(url);
+        await new Promise((resolve, reject) => {
+            socket.onopen = resolve;
+            socket.onerror = reject;
+        });
+        return new Connection(socket);
+    }
+
+    constructor(socket) {
+        this.socket = socket;
+        this.nextId = 1;
+        this.pending = new Map();
+        this.listeners = [];
+        socket.onmessage = ({ data }) => {
+            const message = JSON.parse(data);
+            if (message.id) {
+                const { resolve, reject } = this.pending.get(message.id);
+                this.pending.delete(message.id);
+                if (message.error) reject(new Error(message.error.message));
+                else resolve(message.result);
+            } else {
+                for (const listener of this.listeners) listener(message);
+            }
+        };
+    }
+
+    send(method, params = {}) {
+        const id = this.nextId++;
+        this.socket.send(JSON.stringify({ id, method, params }));
+        return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    }
+
+    on(method, callback) {
+        this.listeners.push((message) => message.method === method && callback(message.params));
+    }
+}
+
+async function listTargets() {
+    return (await fetch(`http://127.0.0.1:${debuggingPort}/json/list`)).json();
+}
+
+async function waitUntil(check, description, timeout = 15000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+        try {
+            const value = await check();
+            if (value) return value;
+        } catch {
+            // Not ready yet, such as a page whose scripts haven't run
+        }
+        await sleep(100);
+    }
+    throw new Error(`timed out waiting for ${description}`);
+}
+
+async function evaluate(page, expression) {
+    const { result, exceptionDetails } = await page.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+}
+
+async function attach(target) {
+    const page = await Connection.open(target.webSocketDebuggerUrl);
+    page.targetId = target.id;
+    await page.send("Runtime.enable");
+    if (target.type === "page") await page.send("Page.enable");
+    page.on("Runtime.exceptionThrown", ({ exceptionDetails }) =>
+        pageErrors.push(`${target.url}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`),
+    );
+    return page;
+}
+
+async function openPage(browser, url) {
+    const { targetId } = await browser.send("Target.createTarget", { url });
+    return attach(await waitUntil(async () => (await listTargets()).find((t) => t.id === targetId), `tab for ${url}`));
+}
+
+async function openTerminal(browser, url = terminalUrl) {
+    const page = await openPage(browser, url);
+    await waitUntil(() => evaluate(page, "typeof term === 'object' && port !== null"), "terminal page to connect");
+    return page;
+}
+
+async function key(page, { key, code, keyCode, modifiers = 0, text }) {
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, text });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
+}
+
+const pressEnter = (page) => key(page, { key: "Enter", code: "Enter", keyCode: 13, text: "\r" });
+const pressCtrlC = (page) => key(page, { key: "c", code: "KeyC", keyCode: 67, modifiers: CTRL });
+
+// A trusted mouse click in the middle of the element the expression finds
+async function click(page, elementExpression) {
+    const point = await evaluate(
+        page,
+        `(() => {
+            const element = ${elementExpression};
+            element.scrollIntoView({ block: "center" });
+            const rect = element.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        })()`,
+    );
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    }
+}
+
+const sessionRow = (name) =>
+    `[...document.querySelectorAll("#sessions tbody tr")].find((row) => row.cells[0].textContent === ${JSON.stringify(name)})`;
+const sessionButton = (name, label) =>
+    `[...${sessionRow(name)}.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(label)})`;
+
+async function run(page, command) {
+    await page.send("Input.insertText", { text: command });
+    await pressEnter(page);
+}
+
+async function waitForText(page, pattern, timeout) {
+    let text = "";
+    try {
+        return await waitUntil(async () => pattern.test((text = await evaluate(page, SCREEN_TEXT))), `${pattern}`, timeout);
+    } catch (error) {
+        throw new Error(`${error.message}, screen ends with: ${JSON.stringify(text.trimEnd().slice(-300))}`);
+    }
+}
+
+async function screenshot(page, name) {
+    if (!screenshotDir) return;
+    const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(path.join(screenshotDir, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+async function check(name, body) {
+    try {
+        await body();
+        results.push(true);
+        console.log(`ok    ${name}`);
+    } catch (error) {
+        results.push(false);
+        console.log(`FAIL  ${name}\n      ${error.message}`);
+    }
+}
+
+// Chromium on Linux reads native host manifests from the profile in use. On macOS it only reads the default
+// profile's folder, so run install.sh before this there.
+const profile = mkdtempSync(path.join(tmpdir(), "termtabs-e2e-"));
+const hostManifest = path.join(profile, "NativeMessagingHosts", "termtabs.json");
+mkdirSync(path.dirname(hostManifest));
+writeFileSync(
+    hostManifest,
+    JSON.stringify({
+        name: "termtabs",
+        description: "TermTabs pty host",
+        path: path.join(repo, "host", "termtabs_host.py"),
+        type: "stdio",
+        allowed_origins: [`chrome-extension://${extensionId}/`],
+    }),
+);
+
+const browserProcess = spawn(
+    browserPath,
+    [
+        `--user-data-dir=${profile}`,
+        `--remote-debugging-port=${debuggingPort}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-features=DisableLoadExtensionCommandLineSwitch",
+        `--load-extension=${path.join(repo, "extension")}`,
+        "about:blank",
+    ],
+    { stdio: "ignore" },
+);
+const browserExited = new Promise((resolve) => browserProcess.on("exit", resolve));
+
+try {
+    const version = await waitUntil(
+        async () => (await fetch(`http://127.0.0.1:${debuggingPort}/json/version`)).json(),
+        "the browser's DevTools endpoint",
+        30000,
+    );
+    const browser = await Connection.open(version.webSocketDebuggerUrl);
+    const worker = await attach(
+        await waitUntil(
+            async () =>
+                (await listTargets()).find(
+                    (t) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${extensionId}/`),
+                ),
+            "the extension's service worker",
+        ),
+    );
+
+    let main;
+    let second;
+
+    await check("terminal starts a login shell", async () => {
+        main = await openTerminal(browser);
+        await run(main, "echo ready-$((1+1))");
+        await waitForText(main, /^ready-2$/m);
+        await screenshot(main, "terminal");
+    });
+
+    await check("large output completes", async () => {
+        await run(main, "seq 1 300000; echo done-$((2+2))");
+        await waitForText(main, /^done-4$/m, 60000);
+    });
+
+    await check("Ctrl+C stops a flood promptly", async () => {
+        await run(main, "yes");
+        await sleep(2000);
+        await pressCtrlC(main);
+        await run(main, "echo after-$((3+3))");
+        await waitForText(main, /^after-6$/m, 10000);
+    });
+
+    await check("busy flag follows a running command", async () => {
+        await run(main, "sleep 30");
+        await waitUntil(() => evaluate(main, "busy"), "busy to turn on", 5000);
+    });
+
+    await check("closing a busy tab asks first", async () => {
+        const dialog = new Promise((resolve) => main.on("Page.javascriptDialogOpening", resolve));
+        main.send("Page.close").catch(() => {});
+        const { type } = await Promise.race([dialog, sleep(5000).then(() => ({ type: "no dialog" }))]);
+        assert.equal(type, "beforeunload");
+        await main.send("Page.handleJavaScriptDialog", { accept: false });
+        await pressCtrlC(main);
+        await waitUntil(async () => !(await evaluate(main, "busy")), "busy to turn off", 5000);
+    });
+
+    await check("a long command that finishes out of view notifies", async () => {
+        const favicon = () => evaluate(main, "favicon.getAttribute('href')");
+        const waitForBusy = (value) =>
+            waitUntil(async () => (await evaluate(main, "busy")) === value, `busy to be ${value}`, 10000);
+        let other;
+        await evaluate(worker, "api.storage.local.set({ notifyAfterSeconds: 4 })");
+
+        // Record notifications instead of showing them on the desktop
+        await evaluate(
+            main,
+            `window.notified = [];
+            api.notifications.create = (id, options) => {
+                notified.push({ id, ...options });
+                return Promise.resolve(id);
+            }`,
+        );
+        try {
+            // Focus emulation lets the tab count as focused when another app has the focus. It also keeps the page
+            // visible, so it is only on while the command finishes in view.
+            await main.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+            await run(main, "sleep 6");
+            await waitForBusy(true);
+            assert.equal(await favicon(), "icons/icon-busy.svg");
+            await waitForBusy(false);
+            await main.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            assert.equal(await favicon(), "icons/icon.svg");
+            assert.equal(await evaluate(main, "notified.length"), 0, "notified about a command that finished in view");
+
+            await run(main, "sleep 6");
+            await waitForBusy(true);
+            other = await openPage(browser, "about:blank");
+            await waitForBusy(false);
+            await waitUntil(() => evaluate(main, "notified.length === 1"), "a notification", 3000);
+            const notification = await evaluate(main, "notified[0]");
+            assert.match(notification.id, new RegExp(`^finished-${await evaluate(main, "tabId")}-`));
+            assert.equal(notification.title, "Command finished");
+            assert.match(notification.message, /after \d+ s$/);
+            assert.equal(await favicon(), "icons/icon-done.svg");
+
+            await browser.send("Target.activateTarget", { targetId: main.targetId });
+            await waitUntil(async () => (await favicon()) === "icons/icon.svg", "the green dot to clear", 3000);
+
+            await run(main, "sleep 2");
+            await waitForBusy(true);
+            await browser.send("Target.activateTarget", { targetId: other.targetId });
+            await waitForBusy(false);
+            assert.equal(await favicon(), "icons/icon-done.svg");
+            await sleep(500);
+            assert.equal(await evaluate(main, "notified.length"), 1, "notified about a short command");
+        } finally {
+            if (other) await browser.send("Target.closeTarget", { targetId: other.targetId });
+            await browser.send("Target.activateTarget", { targetId: main.targetId });
+            await evaluate(worker, "api.storage.local.clear()");
+        }
+    });
+
+    await check("Find searches the scrollback", async () => {
+        await key(main, { key: "f", code: "KeyF", keyCode: 70, modifiers: isMac ? META : CTRL | SHIFT });
+        await waitUntil(
+            () => evaluate(main, "!searchForm.hidden && document.activeElement === searchInput"),
+            "the search bar to open",
+            3000,
+        );
+        try {
+            await main.send("Input.insertText", { text: "after-6" });
+            await waitUntil(async () => (await evaluate(main, "term.getSelection()")) === "after-6", "the match", 3000);
+        } finally {
+            await key(main, { key: "Escape", code: "Escape", keyCode: 27 });
+        }
+        await waitUntil(() => evaluate(main, "searchForm.hidden"), "the search bar to close", 3000);
+    });
+
+    await check("settings apply to open terminals", async () => {
+        await evaluate(main, `api.storage.local.set({ fontSize: 17, theme: "light" })`);
+        await waitUntil(
+            () => evaluate(main, `term.options.fontSize === 17 && term.options.theme.background === "#ffffff"`),
+            "the new font size and light theme",
+            3000,
+        );
+        await screenshot(main, "terminal-light");
+        await evaluate(main, "api.storage.local.clear()");
+        await waitUntil(
+            () => evaluate(main, `term.options.fontSize === 13 && term.options.theme.background === "#000000"`),
+            "the default settings",
+            3000,
+        );
+    });
+
+    await check("a new terminal starts in the current terminal's directory", async () => {
+        await run(main, "cd /tmp");
+        await sleep(500);
+        await browser.send("Target.activateTarget", { targetId: main.targetId });
+        const before = new Set((await listTargets()).map((t) => t.id));
+        await evaluate(worker, "openTerminal()");
+        const target = await waitUntil(
+            async () => (await listTargets()).find((t) => !before.has(t.id) && t.url.startsWith(terminalUrl)),
+            "the new terminal tab",
+        );
+        assert.match(new URL(target.url).searchParams.get("cwd") ?? "", /^(\/private)?\/tmp$/);
+        second = await attach(target);
+        await waitUntil(() => evaluate(second, "port !== null"), "the new terminal to connect");
+        await run(second, 'echo "pwd=$PWD;"');
+        await waitForText(second, /pwd=(\/private)?\/tmp;/);
+    });
+
+    await check("Enter after exit starts a new shell", async () => {
+        await run(second, "exit");
+        await waitForText(second, /press Enter to start a new shell/);
+        await pressEnter(second);
+        await run(second, "echo again-$((4+4))");
+        await waitForText(second, /^again-8$/m);
+    });
+
+    await check(`${isMac ? "Cmd" : "Ctrl"}+click opens a link`, async () => {
+        const url = "https://example.com/termtabs-10";
+        await run(second, "clear; echo https://example.com/termtabs-$((5+5))");
+        await waitForText(second, /^https:\/\/example\.com\/termtabs-10$/m);
+        const point = await evaluate(
+            second,
+            `(() => {
+                const buffer = term.buffer.active;
+                const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+                for (let row = 0; row < term.rows; row++) {
+                    if (buffer.getLine(buffer.viewportY + row).translateToString(true) === "${url}") {
+                        return { x: screen.left + (screen.width / term.cols) * 5.5, y: screen.top + (screen.height / term.rows) * (row + 0.5) };
+                    }
+                }
+            })()`,
+        );
+        const before = new Set((await listTargets()).map((t) => t.id));
+        const modifiers = isMac ? META : CTRL;
+        await second.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, modifiers });
+        await sleep(300);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+            await second.send("Input.dispatchMouseEvent", { type, ...point, modifiers, button: "left", clickCount: 1 });
+        }
+        const linkTab = await waitUntil(
+            async () => (await listTargets()).find((t) => !before.has(t.id) && t.url.startsWith(url)),
+            "the link's tab",
+            5000,
+        );
+        await browser.send("Target.closeTarget", { targetId: linkTab.id });
+    });
+
+    await check("a host that won't start explains how to install it", async () => {
+        const page = await openTerminal(browser);
+        await run(page, "exit");
+        await waitForText(page, /press Enter to start a new shell/);
+
+        // The page always connects to "termtabs", so point its next connect at a host name nobody registered
+        await evaluate(
+            page,
+            `(() => {
+                const connectNative = api.runtime.connectNative.bind(api.runtime);
+                api.runtime.connectNative = () => connectNative("termtabs.not.installed");
+            })()`,
+        );
+        await pressEnter(page);
+        await waitForText(page, /Could not start the TermTabs host/);
+        await waitForText(page, /running install\.sh/);
+        await browser.send("Target.closeTarget", { targetId: page.targetId });
+    });
+
+    await check(hasTmux ? "tmux tabs reattach after closing" : "tmux setting falls back to a shell without tmux", async () => {
+        await evaluate(worker, "api.storage.local.set({ tmuxSessions: true })");
+        try {
+            const page = await openTerminal(browser);
+            const search = await waitUntil(async () => {
+                const value = await evaluate(page, "location.search");
+                return /session=termtabs-[0-9a-f]+/.test(value) && value;
+            }, "a session name in the URL");
+
+            if (!hasTmux) {
+                await waitForText(page, /tmux is not installed, starting a plain shell instead/);
+                await browser.send("Target.closeTarget", { targetId: page.targetId });
+                return;
+            }
+
+            await run(page, "export TERMTABS_MARK=kept");
+            await sleep(1000);
+            await browser.send("Target.closeTarget", { targetId: page.targetId });
+            const reopened = await openTerminal(browser, `${terminalUrl}${search}`);
+            await run(reopened, 'echo "mark=$TERMTABS_MARK;"');
+            await waitForText(reopened, /mark=kept;/);
+            await run(reopened, "tmux kill-session");
+            await browser.send("Target.closeTarget", { targetId: reopened.targetId });
+        } finally {
+            await evaluate(worker, "api.storage.local.clear()");
+        }
+    });
+
+    if (hasTmux) {
+        await check("the settings page attaches to and kills tmux sessions", async () => {
+            let name;
+            await evaluate(worker, "api.storage.local.set({ tmuxSessions: true })");
+            try {
+                const page = await openTerminal(browser);
+                name = await waitUntil(
+                    async () => new URL(await evaluate(page, "location.href")).searchParams.get("session"),
+                    "a session name in the URL",
+                );
+                await run(page, "export TERMTABS_MARK=listed");
+                await sleep(1000);
+                await browser.send("Target.closeTarget", { targetId: page.targetId });
+            } finally {
+                await evaluate(worker, "api.storage.local.clear()");
+            }
+
+            const options = await openPage(browser, optionsUrl);
+            try {
+                await waitUntil(async () => {
+                    await click(options, "document.getElementById('refresh')");
+                    await sleep(300);
+                    return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
+                }, "the closed tab's session to be listed as detached");
+
+                const before = new Set((await listTargets()).map((t) => t.id));
+                await click(options, sessionButton(name, "Attach"));
+                const attachedTab = await waitUntil(
+                    async () => (await listTargets()).find((t) => !before.has(t.id) && t.url.includes(`session=${name}`)),
+                    "the attached tab",
+                );
+                const attached = await attach(attachedTab);
+                await waitUntil(() => evaluate(attached, "typeof term === 'object' && port !== null"), "terminal page to connect");
+                await run(attached, 'echo "mark=$TERMTABS_MARK;"');
+                await waitForText(attached, /mark=listed;/);
+                await browser.send("Target.closeTarget", { targetId: attached.targetId });
+
+                await waitUntil(async () => {
+                    await click(options, "document.getElementById('refresh')");
+                    await sleep(300);
+                    return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
+                }, "the session to be detached again");
+                await click(options, sessionButton(name, "Kill"));
+                await waitUntil(() => evaluate(options, `${sessionRow(name)} === undefined`), "the session to leave the list");
+                assert.notEqual(spawnSync("tmux", ["has-session", "-t", `=${name}`]).status, 0);
+                await browser.send("Target.closeTarget", { targetId: options.targetId });
+            } finally {
+                spawnSync("tmux", ["kill-session", "-t", `=${name}`]);
+            }
+        });
+    }
+
+    await check("options page reaches the host", async () => {
+        const page = await openPage(browser, optionsUrl);
+        const message = await waitUntil(
+            () => evaluate(page, "document.getElementById('sessions-message').textContent"),
+            "the sessions message",
+        );
+        assert.doesNotMatch(message, /Could not reach/);
+        if (!hasTmux) assert.equal(message, "tmux is not installed.");
+        await screenshot(page, "options");
+        await browser.send("Target.closeTarget", { targetId: page.targetId });
+    });
+
+    await check("closing an idle tab does not ask", async () => {
+        let asked = false;
+        second.on("Page.javascriptDialogOpening", () => (asked = true));
+        second.send("Page.close").catch(() => {});
+        await waitUntil(async () => !(await listTargets()).some((t) => t.id === second.targetId), "the tab to close", 5000);
+        assert.equal(asked, false);
+    });
+
+    await check("no script errors in extension pages", async () => {
+        assert.deepEqual(pageErrors, []);
+    });
+} finally {
+    browserProcess.kill();
+    await browserExited;
+    rmSync(profile, { recursive: true, force: true });
+}
+
+const failed = results.filter((passed) => !passed).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

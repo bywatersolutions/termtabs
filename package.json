@@ -1,0 +1,26 @@
+{
+  "name": "termtabs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local terminal in a browser tab, via an extension and a native messaging host",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "postinstall": "mkdir -p extension/vendor && cp node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.css node_modules/@xterm/addon-fit/lib/addon-fit.js node_modules/@xterm/addon-search/lib/addon-search.js node_modules/@xterm/addon-web-links/lib/addon-web-links.js extension/vendor/",
+    "start:firefox": "web-ext run",
+    "lint": "web-ext lint --ignore-files 'vendor/**'",
+    "build": "web-ext build --overwrite-dest",
+    "sign:firefox": "web-ext sign --channel=unlisted",
+    "test": "/usr/bin/python3 test/host_test.py",
+    "test:e2e": "node test/e2e.mjs",
+    "test:e2e:firefox": "node test/e2e_firefox.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0"
+  },
+  "devDependencies": {
+    "web-ext": "^10.10.0"
+  }
+}

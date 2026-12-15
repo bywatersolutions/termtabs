@@ -1,0 +1,55 @@
+html,
+body {
+    height: 100%;
+    margin: 0;
+    background: #000;
+    overflow: hidden;
+}
+
+#terminal {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 4px;
+}
+
+#search {
+    position: fixed;
+    top: 8px;
+    right: 16px;
+    z-index: 10;
+    display: flex;
+    gap: 4px;
+    padding: 6px;
+    border-radius: 6px;
+    background: #2b2b2b;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 40%);
+    font: 13px system-ui, sans-serif;
+}
+
+#search[hidden] {
+    display: none;
+}
+
+#search input {
+    width: 220px;
+    padding: 3px 6px;
+    border: 1px solid #555;
+    border-radius: 4px;
+    background: #1a1a1a;
+    color: #eee;
+    font: inherit;
+}
+
+#search input.no-match {
+    border-color: #c0392b;
+}
+
+#search button {
+    min-width: 26px;
+    border: 1px solid #555;
+    border-radius: 4px;
+    background: #3a3a3a;
+    color: #eee;
+    font: inherit;
+    cursor: pointer;
+}

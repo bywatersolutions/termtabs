@@ -1,0 +1,4 @@
+node_modules/
+extension/vendor/
+web-ext-artifacts/
+__pycache__/

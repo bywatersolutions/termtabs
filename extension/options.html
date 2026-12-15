@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>TermTabs settings</title>
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="options.css">
+</head>
+<body>
+    <main>
+        <h1><img src="icons/icon.svg" alt=""> TermTabs</h1>
+        <p class="status" id="status" aria-live="polite"></p>
+
+        <section>
+            <h2>Appearance</h2>
+            <label>Font <input id="fontFamily" type="text" spellcheck="false"></label>
+            <label>Font size <input id="fontSize" type="number" min="6" max="48" step="1"></label>
+            <label>Theme
+                <select id="theme">
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                    <option value="system">Follow system</option>
+                </select>
+            </label>
+            <label>Scrollback lines <input id="scrollback" type="number" min="0" max="1000000" step="1000"></label>
+        </section>
+
+        <section>
+            <h2>Behavior</h2>
+            <label class="check"><input id="optionIsMeta" type="checkbox"> Use Option as Meta on macOS
+                <small>Lets readline shortcuts such as Option+B and Option+F move by word, but Option can no longer type characters like &#xe9; or &#x2122;.</small></label>
+            <label class="check"><input id="confirmClose" type="checkbox"> Ask before closing a tab that is running a command</label>
+            <label class="check"><input id="inheritDirectory" type="checkbox"> Open new terminal tabs in the current terminal's directory</label>
+            <label class="check"><input id="notifyWhenDone" type="checkbox"> Notify when a long command finishes while its tab is out of view
+                <small>The tab's icon also shows an amber dot while a command runs and a green one when it finished unseen. Not in tmux tabs.</small></label>
+            <label>Long means at least this many seconds <input id="notifyAfterSeconds" type="number" min="0" max="86400" step="1"></label>
+            <p>Keyboard shortcut for a new terminal tab: <button type="button" id="shortcuts">Change shortcut</button></p>
+        </section>
+
+        <section>
+            <h2>tmux sessions</h2>
+            <label class="check"><input id="tmuxSessions" type="checkbox"> Run new terminal tabs inside tmux
+                <small>Each tab attaches to its own tmux session, so closing the tab or quitting the browser only detaches. Reopening the tab, or restoring the browser session, reattaches. Needs tmux installed.</small></label>
+            <div class="sessions-header">
+                <h3>Detached and running sessions</h3>
+                <button type="button" id="refresh">Refresh</button>
+            </div>
+            <p id="sessions-message"></p>
+            <table id="sessions" hidden>
+                <thead><tr><th>Session</th><th>Started</th><th>Attached</th><th></th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </section>
+    </main>
+    <script src="common.js"></script>
+    <script src="options.js"></script>
+</body>
+</html>

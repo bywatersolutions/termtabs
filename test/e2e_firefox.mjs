@@ -1,0 +1,369 @@
+#!/usr/bin/env node
+// Smoke checks of the extension in Firefox, driven over WebDriver BiDi: installs it as a temporary add-on in a
+// throwaway profile, which opens a terminal tab, then types into it. Run install.sh first so Firefox can find the native host. Set
+// FIREFOX to the binary; screenshots go to SCREENSHOT_DIR when set.
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const repo = path.resolve(import.meta.dirname, "..");
+const isMac = process.platform === "darwin";
+const firefoxPath = process.env.FIREFOX ?? (isMac ? "/Applications/Firefox.app/Contents/MacOS/firefox" : "firefox");
+const screenshotDir = process.env.SCREENSHOT_DIR;
+const debuggingPort = 9334;
+const extensionUuid = "6b1d3c2a-9e4f-4a7b-8c5d-0f2e1a3b4c5d";
+const terminalUrl = `moz-extension://${extensionUuid}/terminal.html`;
+const optionsUrl = `moz-extension://${extensionUuid}/options.html`;
+const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
+
+// WebDriver key codes
+const ENTER = String.fromCharCode(0xe007);
+const SHIFT = String.fromCharCode(0xe008);
+const CONTROL = String.fromCharCode(0xe009);
+const ESCAPE = String.fromCharCode(0xe00c);
+const META = String.fromCharCode(0xe03d);
+const FIND = isMac ? [META] : [CONTROL, SHIFT];
+
+const SCREEN_TEXT = `(() => {
+    const buffer = term.buffer.active;
+    const lines = [];
+    for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i).translateToString(true));
+    return lines.join("\\n");
+})()`;
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const pageErrors = [];
+const results = [];
+
+class Bidi {
+    static async open(url) {
+        const socket = new WebSocket(url);
+        await new Promise((resolve, reject) => {
+            socket.onopen = resolve;
+            socket.onerror = reject;
+        });
+        return new Bidi(socket);
+    }
+
+    constructor(socket) {
+        this.socket = socket;
+        this.nextId = 1;
+        this.pending = new Map();
+        this.listeners = [];
+        socket.onmessage = ({ data }) => {
+            const message = JSON.parse(data);
+            if (message.id && this.pending.has(message.id)) {
+                const { resolve, reject } = this.pending.get(message.id);
+                this.pending.delete(message.id);
+                if (message.type === "error") reject(new Error(`${message.error}: ${message.message}`));
+                else resolve(message.result);
+            } else if (message.type === "event") {
+                for (const listener of this.listeners) listener(message);
+            }
+        };
+    }
+
+    send(method, params = {}) {
+        const id = this.nextId++;
+        this.socket.send(JSON.stringify({ id, method, params }));
+        return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    }
+
+    on(method, callback) {
+        this.listeners.push((message) => message.method === method && callback(message.params));
+    }
+}
+
+async function waitUntil(check, description, timeout = 15000) {
+    const deadline = Date.now() + timeout;
+    let lastError;
+    while (Date.now() < deadline) {
+        try {
+            const value = await check();
+            if (value) return value;
+        } catch (error) {
+            // Not ready yet, such as a page whose scripts haven't run
+            lastError = error;
+        }
+        await sleep(100);
+    }
+    throw new Error(`timed out waiting for ${description}${lastError ? ` (last error: ${lastError.message})` : ""}`);
+}
+
+async function evaluate(bidi, context, expression) {
+    const reply = await bidi.send("script.evaluate", { expression, target: { context }, awaitPromise: true });
+    if (reply.type === "exception") throw new Error(reply.exceptionDetails.text);
+    return reply.result.value;
+}
+
+async function keys(bidi, context, sequence) {
+    await bidi.send("input.performActions", { context, actions: [{ type: "key", id: "keyboard", actions: sequence }] });
+}
+
+function typing(text) {
+    return [...text].flatMap((value) => [
+        { type: "keyDown", value },
+        { type: "keyUp", value },
+    ]);
+}
+
+function chord(modifiers, value) {
+    return [
+        ...modifiers.map((modifier) => ({ type: "keyDown", value: modifier })),
+        { type: "keyDown", value },
+        { type: "keyUp", value },
+        ...[...modifiers].reverse().map((modifier) => ({ type: "keyUp", value: modifier })),
+    ];
+}
+
+const run = (bidi, context, command) => keys(bidi, context, typing(`${command}${ENTER}`));
+
+async function listContexts(bidi) {
+    return (await bidi.send("browsingContext.getTree")).contexts;
+}
+
+// BiDi refuses to navigate to moz-extension pages, so open them the way a user would and pick up the new tab
+async function waitForNewTab(bidi, before, urlPrefix) {
+    const known = new Set(before.map((context) => context.context));
+    return waitUntil(
+        async () => (await listContexts(bidi)).find((c) => !known.has(c.context) && c.url.startsWith(urlPrefix)),
+        `a new tab at ${urlPrefix}`,
+    );
+}
+
+async function waitForTerminal(bidi, before) {
+    const created = await waitForNewTab(bidi, before, terminalUrl);
+    await waitUntil(
+        () => evaluate(bidi, created.context, "typeof term === 'object' && port !== null"),
+        "the terminal page to connect",
+    );
+    return created;
+}
+
+// Key presses sent over BiDi stay inside the page and never reach browser shortcuts, so call the background
+// script's own handler, the one the shortcut and toolbar button run
+async function openTerminalFrom(bidi, context) {
+    const before = await listContexts(bidi);
+    await evaluate(bidi, context, "api.runtime.getBackgroundPage().then((background) => background.openTerminal())");
+    return waitForTerminal(bidi, before);
+}
+
+async function waitForText(bidi, context, pattern, timeout) {
+    let text = "";
+    try {
+        return await waitUntil(
+            async () => pattern.test((text = await evaluate(bidi, context, SCREEN_TEXT))),
+            `${pattern}`,
+            timeout,
+        );
+    } catch (error) {
+        throw new Error(`${error.message}, screen ends with: ${JSON.stringify(text.trimEnd().slice(-300))}`);
+    }
+}
+
+async function screenshot(bidi, context, name) {
+    if (!screenshotDir) return;
+    const { data } = await bidi.send("browsingContext.captureScreenshot", { context });
+    writeFileSync(path.join(screenshotDir, `firefox-${name}.png`), Buffer.from(data, "base64"));
+}
+
+async function check(name, body) {
+    try {
+        await body();
+        results.push(true);
+        console.log(`ok    ${name}`);
+    } catch (error) {
+        results.push(false);
+        console.log(`FAIL  ${name}\n      ${error.message}`);
+    }
+}
+
+const profile = mkdtempSync(path.join(tmpdir(), "termtabs-e2e-firefox-"));
+const preferences = {
+    // Pins the extension's moz-extension UUID so the test knows its page URLs
+    "extensions.webextensions.uuids": JSON.stringify({ "termtabs@localhost": extensionUuid }),
+    "browser.shell.checkDefaultBrowser": false,
+    "browser.aboutwelcome.enabled": false,
+    "datareporting.policy.dataSubmissionEnabled": false,
+    "browser.startup.homepage_override.mstone": "ignore",
+};
+writeFileSync(
+    path.join(profile, "user.js"),
+    Object.entries(preferences)
+        .map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`)
+        .join("\n"),
+);
+
+const firefox = spawn(
+    firefoxPath,
+    ["--remote-debugging-port", String(debuggingPort), "--profile", profile, "--no-remote", "about:blank"],
+    // BiDi only evaluates script in extension pages when Firefox is started with system access allowed
+    { stdio: "ignore", env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" } },
+);
+const firefoxExited = new Promise((resolve) => firefox.on("exit", resolve));
+
+try {
+    const bidi = await waitUntil(
+        () => Bidi.open(`ws://127.0.0.1:${debuggingPort}/session`),
+        "Firefox's BiDi endpoint",
+        30000,
+    );
+    await bidi.send("session.new", { capabilities: {} });
+    await bidi.send("session.subscribe", { events: ["log.entryAdded"] });
+    bidi.on("log.entryAdded", (entry) => {
+        if (entry.type === "javascript" && entry.level === "error") pageErrors.push(entry.text);
+    });
+    const beforeInstall = await listContexts(bidi);
+    await bidi.send("webExtension.install", { extensionData: { type: "path", path: path.join(repo, "extension") } });
+    let main;
+
+    await check("a temporary install opens a terminal tab with a login shell", async () => {
+        main = (await waitForTerminal(bidi, beforeInstall)).context;
+        await run(bidi, main, "echo ready-$((1+1))");
+        await waitForText(bidi, main, /^ready-2$/m);
+        await screenshot(bidi, main, "terminal");
+    });
+
+    if (isMac) {
+        await check("the shortcut is Cmd+Option+T on macOS", async () => {
+            const commands = JSON.parse(await evaluate(bidi, main, "api.commands.getAll().then(JSON.stringify)"));
+            const { shortcut } = commands.find((command) => command.name === "open-terminal");
+            assert.deepEqual(shortcut.split("+").sort(), ["Alt", "Command", "T"]);
+        });
+    }
+
+    await check("Find searches the scrollback", async () => {
+        await keys(bidi, main, chord(FIND, "f"));
+        await waitUntil(
+            () => evaluate(bidi, main, "!searchForm.hidden && document.activeElement === searchInput"),
+            "the search bar to open",
+            3000,
+        );
+        try {
+            await keys(bidi, main, typing("ready-2"));
+            await waitUntil(async () => (await evaluate(bidi, main, "term.getSelection()")) === "ready-2", "the match", 3000);
+        } finally {
+            await keys(bidi, main, typing(ESCAPE));
+        }
+        await waitUntil(() => evaluate(bidi, main, "searchForm.hidden"), "the search bar to close", 3000);
+    });
+
+    await check("a long command that finishes out of view notifies", async () => {
+        const favicon = () => evaluate(bidi, main, "favicon.getAttribute('href')");
+        const waitForBusy = (value) =>
+            waitUntil(async () => (await evaluate(bidi, main, "busy")) === value, `busy to be ${value}`, 10000);
+        let other;
+        await evaluate(bidi, main, "api.storage.local.set({ notifyAfterSeconds: 2 })");
+
+        // Record notifications instead of showing them on the desktop. BiDi can't activate extension pages, so the page
+        // brings its own tab forward the way a click on the notification would.
+        await evaluate(
+            bidi,
+            main,
+            `window.notified = [];
+            api.notifications.create = (id, options) => {
+                notified.push({ id, ...options });
+                return Promise.resolve(id);
+            }`,
+        );
+        try {
+            await run(bidi, main, "sleep 4");
+            await waitForBusy(true);
+            assert.equal(await favicon(), "icons/icon-busy.svg");
+            ({ context: other } = await bidi.send("browsingContext.create", { type: "tab" }));
+            await waitForBusy(false);
+            await waitUntil(() => evaluate(bidi, main, "notified.length === 1"), "a notification", 3000);
+            assert.equal(await evaluate(bidi, main, "notified[0].title"), "Command finished");
+            assert.equal(await favicon(), "icons/icon-done.svg");
+
+            await evaluate(bidi, main, "api.tabs.update(tabId, { active: true }).then(() => true)");
+            await waitUntil(async () => (await favicon()) === "icons/icon.svg", "the green dot to clear", 3000);
+        } finally {
+            if (other) await bidi.send("browsingContext.close", { context: other });
+            await evaluate(bidi, main, "api.tabs.update(tabId, { active: true }).then(() => true)");
+            await evaluate(bidi, main, "api.storage.local.remove('notifyAfterSeconds')");
+        }
+    });
+
+    await check("a terminal opened from a terminal starts in its directory", async () => {
+        await run(bidi, main, "cd /tmp");
+        await sleep(500);
+        const created = await openTerminalFrom(bidi, main);
+        assert.match(new URL(created.url).searchParams.get("cwd") ?? "", /^(\/private)?\/tmp$/);
+        await run(bidi, created.context, 'echo "pwd=$PWD;"');
+        await waitForText(bidi, created.context, /pwd=(\/private)?\/tmp;/);
+    });
+
+    await check("a host that won't start explains how to install it", async () => {
+        const { context } = await openTerminalFrom(bidi, main);
+        await run(bidi, context, "exit");
+        await waitForText(bidi, context, /press Enter to start a new shell/);
+
+        // The page always connects to "termtabs", so point its next connect at a host name nobody registered
+        await evaluate(
+            bidi,
+            context,
+            `(() => {
+                const connectNative = api.runtime.connectNative.bind(api.runtime);
+                api.runtime.connectNative = () => connectNative("termtabs.not.installed");
+            })()`,
+        );
+        await keys(bidi, context, typing(ENTER));
+        await waitForText(bidi, context, /Could not start the TermTabs host: .+/);
+    });
+
+    if (hasTmux) {
+        await check("tmux tabs reattach after closing", async () => {
+            await evaluate(bidi, main, "api.storage.local.set({ tmuxSessions: true })");
+            try {
+                const created = await openTerminalFrom(bidi, main);
+                const url = await waitUntil(async () => {
+                    const href = await evaluate(bidi, created.context, "location.href");
+                    return /session=termtabs-[0-9a-f]+/.test(href) && href;
+                }, "a session name in the URL");
+                await run(bidi, created.context, "export TERMTABS_MARK=kept");
+                await sleep(1000);
+                await bidi.send("browsingContext.close", { context: created.context });
+
+                const before = await listContexts(bidi);
+                await evaluate(bidi, main, `api.tabs.create({ url: ${JSON.stringify(url)} }).then(() => true)`);
+                const reopened = await waitForTerminal(bidi, before);
+                assert.equal(reopened.url, url);
+                await run(bidi, reopened.context, 'echo "mark=$TERMTABS_MARK;"');
+                await waitForText(bidi, reopened.context, /mark=kept;/);
+                await run(bidi, reopened.context, "tmux kill-session");
+                await bidi.send("browsingContext.close", { context: reopened.context });
+            } finally {
+                await evaluate(bidi, main, "api.storage.local.remove('tmuxSessions')");
+            }
+        });
+    }
+
+    await check("options page reaches the host", async () => {
+        const before = await listContexts(bidi);
+        await evaluate(bidi, main, "api.runtime.openOptionsPage()");
+        const { context } = await waitForNewTab(bidi, before, optionsUrl);
+        const message = await waitUntil(
+            () => evaluate(bidi, context, "document.getElementById('sessions-message').textContent"),
+            "the sessions message",
+        );
+        assert.doesNotMatch(message, /Could not reach/);
+        if (!hasTmux) assert.equal(message, "tmux is not installed.");
+        await screenshot(bidi, context, "options");
+    });
+
+    await check("no script errors in extension pages", async () => {
+        assert.deepEqual(pageErrors, []);
+    });
+} finally {
+    firefox.kill();
+    await firefoxExited;
+    rmSync(profile, { recursive: true, force: true });
+}
+
+const failed = results.filter((passed) => !passed).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

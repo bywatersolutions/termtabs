@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "TermTabs",
+  "version": "0.1.0",
+  "description": "A local terminal in a browser tab.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnwcngJT/xd7Rpt2/mnv4FP0FLsA6p58DSd6ytrE6PS0GzPO051TsRQgEuwiR532XJv3UCfoxfEPCLTDWd/w1JUDP65p9ujJm7c9ILMr4RkPFAfQbVVw1RS46bha2Mgl6JEQXrQ/tXPP2vSYRzSvg0WDOPCjxAQ/GRMc7BkaReScyI0aPrV52+FqUOMNw5srXn6ACjZuXT0IsTDXkOHu5Kkl+fbzz742ShKpdewS6vGsvzcGgcnpKKvVRBooJy0G7eixKNgrUKu6w5iNSjP8Cgf3sjGk7m2GJNVKMbF1vB6uCDcuoGHV/OM0AB1nMfQOl8t05qFjnT5XleQoXVMQEtwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "notifications",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "common.js",
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_title": "New terminal tab",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "open-terminal": {
+      "suggested_key": {
+        "default": "Alt+Shift+T"
+      },
+      "description": "Open a terminal tab"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "termtabs@localhost",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}
