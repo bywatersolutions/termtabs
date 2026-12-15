@@ -35,7 +35,9 @@ vim, tmux, htop, colors, mouse support and resizing.
 ## Install
 
 TermTabs has two parts: the browser extension, and the host, a small Python program the extension starts to
-run your shell. Both come from the [latest release](https://github.com/bywatersolutions/termtabs/releases/latest).
+run your shell. The host and the Chrome extension come from the
+[latest release](https://github.com/bywatersolutions/termtabs/releases/latest), and the Firefox extension from
+Firefox Add-ons.
 
 ### 1. The host
 
@@ -53,8 +55,8 @@ it is. Rerun it if you move the folder, and again after installing a new browser
 
 ### 2. The extension
 
-- **Firefox:** download `termtabs-firefox-<version>.xpi` from the release and open it in Firefox. It is
-  signed by Mozilla, so it stays installed. To update, install a newer release's `.xpi` the same way.
+- **Firefox:** install TermTabs from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/termtabs/),
+  which keeps it up to date.
 - **Chrome, Chromium and Brave:** download `termtabs-chrome-<version>.zip` from the release and unzip it
   somewhere it can stay. Open `chrome://extensions` (or `brave://extensions`), turn on *Developer mode*,
   choose *Load unpacked* and pick the unzipped folder. The manifest's `key` keeps the extension ID fixed at

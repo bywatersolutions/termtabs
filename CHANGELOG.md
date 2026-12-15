@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- TermTabs is listed on Firefox Add-ons, which installs it and keeps it up to date
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

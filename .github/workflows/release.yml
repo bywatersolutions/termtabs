@@ -39,17 +39,21 @@ jobs:
           mkdir dist
           mv "web-ext-artifacts/termtabs-${{ steps.version.outputs.version }}.zip" "dist/termtabs-chrome-${{ steps.version.outputs.version }}.zip"
 
-      # Unlisted: Mozilla signs it so release Firefox installs it, without listing it on addons.mozilla.org
-      - name: Sign the Firefox add-on
+      - name: Take the release notes from the changelog
+        run: awk '/^## \[Unreleased\]/ { found = 1; next } found && /^## \[/ { exit } found' CHANGELOG.md > release-notes.md
+
+      # Listed: Mozilla reviews the version and publishes it on addons.mozilla.org, which installs and updates it in
+      # Firefox. Publishing waits for that review, so the workflow submits it without waiting.
+      - name: Submit the Firefox add-on to addons.mozilla.org
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_SIGN_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_SIGN_SECRET }}
         run: |
-          npx web-ext sign --channel=unlisted --artifacts-dir signed
-          mv signed/*.xpi "dist/termtabs-firefox-${{ steps.version.outputs.version }}.xpi"
-
-      - name: Take the release notes from the changelog
-        run: awk '/^## \[Unreleased\]/ { found = 1; next } found && /^## \[/ { exit } found' CHANGELOG.md > release-notes.md
+          jq --rawfile license LICENSE --rawfile notes release-notes.md \
+            '.version.custom_license.text = {"en-US": $license}
+              | .version.release_notes = {"en-US": ($notes | gsub("(?m)^### "; "") | gsub("\\A\\s+|\\s+\\z"; ""))}' \
+            amo-metadata.json > amo-metadata.release.json
+          npx web-ext sign --channel=listed --amo-metadata amo-metadata.release.json --approval-timeout 0
 
       - uses: softprops/action-gh-release@v3
         with:
