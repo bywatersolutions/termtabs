@@ -251,6 +251,65 @@ try {
         await waitUntil(() => evaluate(bidi, main, "searchForm.hidden"), "the search bar to close", 3000);
     });
 
+    await check("selecting text with the mouse copies it", async () => {
+        await run(bidi, main, "clear; echo copy-$((3+4))-me");
+        await waitForText(bidi, main, /^copy-7-me$/m);
+        const { x, y, cellWidth } = JSON.parse(
+            await evaluate(
+                bidi,
+                main,
+                `(() => {
+                    const buffer = term.buffer.active;
+                    const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+                    const cellWidth = screen.width / term.cols;
+                    for (let row = 0; row < term.rows; row++) {
+                        if (buffer.getLine(buffer.viewportY + row).translateToString(true) === "copy-7-me") {
+                            const y = screen.top + (screen.height / term.rows) * (row + 0.5);
+                            return JSON.stringify({ x: screen.left + cellWidth / 4, y, cellWidth });
+                        }
+                    }
+                })()`,
+            ),
+        );
+
+        // Records what the page copies and whether the browser allowed it, still writing to the real clipboard
+        await evaluate(
+            bidi,
+            main,
+            `(() => {
+                window.copied = [];
+                const writeText = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = (text) =>
+                    writeText(text).then(
+                        () => copied.push({ text, ok: true }),
+                        (error) => copied.push({ text, error: error.message }),
+                    );
+            })()`,
+        );
+        try {
+            await bidi.send("input.performActions", {
+                context: main,
+                actions: [
+                    {
+                        type: "pointer",
+                        id: "mouse",
+                        parameters: { pointerType: "mouse" },
+                        actions: [
+                            { type: "pointerMove", x: Math.round(x), y: Math.round(y) },
+                            { type: "pointerDown", button: 0 },
+                            { type: "pointerMove", x: Math.round(x + cellWidth * 12), y: Math.round(y) },
+                            { type: "pointerUp", button: 0 },
+                        ],
+                    },
+                ],
+            });
+            const copied = await waitUntil(() => evaluate(bidi, main, "copied.length && JSON.stringify(copied[0])"), "the copy", 3000);
+            assert.deepEqual(JSON.parse(copied), { text: "copy-7-me", ok: true });
+        } finally {
+            await evaluate(bidi, main, "term.clearSelection()");
+        }
+    });
+
     await check("a long command that finishes out of view notifies", async () => {
         const favicon = () => evaluate(bidi, main, "favicon.getAttribute('href')");
         const waitForBusy = (value) =>

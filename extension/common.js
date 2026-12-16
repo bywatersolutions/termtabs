@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
     theme: "dark",
     confirmClose: true,
     inheritDirectory: true,
+    copyOnSelect: true,
     tmuxSessions: false,
     notifyWhenDone: true,
     notifyAfterSeconds: 10,

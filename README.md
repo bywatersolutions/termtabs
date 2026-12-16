@@ -19,6 +19,7 @@ vim, tmux, htop, colors, mouse support and resizing.
   the tab
 - Find in the scrollback (Cmd+F on macOS, Ctrl+Shift+F elsewhere)
 - Cmd+click (Ctrl+click off macOS) opens links
+- Selecting text with the mouse copies it
 - Press Enter after the shell exits to start a new one
 - Settings for font, size, theme (dark, light or follow the system), scrollback and Option as Meta
 - Flow control, so a command that floods output can't freeze the tab
@@ -107,6 +108,7 @@ terminals right away.
   characters such as é with Option
 - **Ask before closing a tab that is running a command:** on by default
 - **Open new terminal tabs in the current terminal's directory:** on by default
+- **Copy text when it is selected with the mouse:** on by default
 - **Notify when a long command finishes while its tab is out of view:** on by default, for commands that ran
   at least 10 seconds (also a setting). "Out of view" means another tab is in front or the browser window
   isn't focused. tmux tabs get no status or notifications, because the command runs inside tmux where

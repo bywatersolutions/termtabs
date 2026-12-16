@@ -343,6 +343,51 @@ try {
         await waitUntil(() => evaluate(main, "searchForm.hidden"), "the search bar to close", 3000);
     });
 
+    await check("selecting text with the mouse copies it", async () => {
+        await run(main, "clear; echo copy-$((3+4))-me");
+        await waitForText(main, /^copy-7-me$/m);
+        const { x, y, cellWidth } = await evaluate(
+            main,
+            `(() => {
+                const buffer = term.buffer.active;
+                const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+                const cellWidth = screen.width / term.cols;
+                for (let row = 0; row < term.rows; row++) {
+                    if (buffer.getLine(buffer.viewportY + row).translateToString(true) === "copy-7-me") {
+                        return { x: screen.left + cellWidth / 4, y: screen.top + (screen.height / term.rows) * (row + 0.5), cellWidth };
+                    }
+                }
+            })()`,
+        );
+
+        // Records what the page copies and whether the browser allowed it, still writing to the real clipboard
+        await evaluate(
+            main,
+            `(() => {
+                window.copied = [];
+                const writeText = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = (text) =>
+                    writeText(text).then(
+                        () => copied.push({ text, ok: true }),
+                        (error) => copied.push({ text, error: error.message }),
+                    );
+            })()`,
+        );
+
+        // Chromium only lets a focused page write to the clipboard
+        await main.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+        try {
+            const end = { x: x + cellWidth * 12, y };
+            await main.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+            await main.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...end, button: "left", buttons: 1 });
+            await main.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button: "left", clickCount: 1 });
+            assert.deepEqual(await waitUntil(() => evaluate(main, "copied[0]"), "the copy", 3000), { text: "copy-7-me", ok: true });
+        } finally {
+            await main.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            await evaluate(main, "term.clearSelection()");
+        }
+    });
+
     await check("settings apply to open terminals", async () => {
         await evaluate(main, `api.storage.local.set({ fontSize: 17, theme: "light" })`);
         await waitUntil(

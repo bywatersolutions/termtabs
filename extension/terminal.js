@@ -257,6 +257,21 @@ async function start() {
     });
     new ResizeObserver(() => fitAddon.fit()).observe(container);
 
+    // Copying when the button is released, not on every change, keeps a drag from filling clipboard managers with
+    // partial selections. Only mouse selections started in the terminal count, so Find's matches aren't copied.
+    let selecting = false;
+    container.addEventListener("mousedown", () => (selecting = true), true);
+    document.addEventListener(
+        "mouseup",
+        () => {
+            if (selecting && settings.copyOnSelect && term.hasSelection()) {
+                navigator.clipboard.writeText(term.getSelection());
+            }
+            selecting = false;
+        },
+        true,
+    );
+
     connect();
 }
 
