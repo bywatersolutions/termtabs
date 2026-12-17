@@ -21,7 +21,8 @@
     "sign:firefox": "web-ext sign --channel=unlisted",
     "test": "/usr/bin/python3 test/host_test.py",
     "test:e2e": "node test/e2e.mjs",
-    "test:e2e:firefox": "node test/e2e_firefox.mjs"
+    "test:e2e:firefox": "node test/e2e_firefox.mjs",
+    "test:e2e:firefox-update": "node test/e2e_firefox_update.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

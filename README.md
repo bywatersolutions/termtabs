@@ -57,7 +57,7 @@ it is. Rerun it if you move the folder, and again after installing a new browser
 ### 2. The extension
 
 - **Firefox:** install TermTabs from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/termtabs/),
-  which keeps it up to date.
+  which keeps it up to date. An update waits until Firefox restarts, so it never closes open terminals.
 - **Chrome, Chromium and Brave:** download `termtabs-chrome-<version>.zip` from the release and unzip it
   somewhere it can stay. Open `chrome://extensions` (or `brave://extensions`), turn on *Developer mode*,
   choose *Load unpacked* and pick the unzipped folder. The manifest's `key` keeps the extension ID fixed at

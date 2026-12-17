@@ -44,6 +44,10 @@ api.notifications.onClicked.addListener(async (notificationId) => {
     }
 });
 
+// Listening makes Firefox hold an add-on update until the browser restarts, rather than reloading the extension
+// right away, which would end every open terminal
+api.runtime.onUpdateAvailable.addListener(() => {});
+
 api.runtime.onInstalled.addListener(async ({ reason, temporary }) => {
     if (reason !== "install") return;
 
