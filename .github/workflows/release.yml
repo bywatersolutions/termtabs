@@ -6,12 +6,8 @@ on:
       - "v*.*.*"
 
 jobs:
-  test:
-    uses: ./.github/workflows/test.yml
-
   release:
     name: Build, sign and release
-    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -23,6 +19,14 @@ jobs:
           node-version: 22
 
       - run: npm ci
+
+      # The Test workflow also runs for this tag, on macOS too. The release doesn't wait for it, because macOS
+      # runners have repeatedly gone unassigned until the job timed out.
+      - name: Host tests
+        run: npm test
+
+      - name: Lint the extension
+        run: npm run lint
 
       - name: Set the version from the tag
         id: version
