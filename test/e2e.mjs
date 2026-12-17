@@ -535,6 +535,10 @@ try {
             await run(reopened, 'echo "mark=$TERMTABS_MARK;"');
             await waitForText(reopened, /mark=kept;/);
             await run(reopened, "tmux kill-session");
+
+            // Closing the tab before tmux runs the command would only detach, leaving the session behind
+            const name = new URLSearchParams(search).get("session");
+            await waitUntil(() => spawnSync("tmux", ["has-session", "-t", `=${name}`]).status !== 0, "the session to end", 5000);
             await browser.send("Target.closeTarget", { targetId: reopened.targetId });
         } finally {
             await evaluate(worker, "api.storage.local.clear()");

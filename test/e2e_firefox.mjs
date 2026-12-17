@@ -418,6 +418,10 @@ try {
                 await run(bidi, reopened.context, 'echo "mark=$TERMTABS_MARK;"');
                 await waitForText(bidi, reopened.context, /mark=kept;/);
                 await run(bidi, reopened.context, "tmux kill-session");
+
+                // Closing the tab before tmux runs the command would only detach, leaving the session behind
+                const name = new URL(url).searchParams.get("session");
+                await waitUntil(() => spawnSync("tmux", ["has-session", "-t", `=${name}`]).status !== 0, "the session to end", 5000);
                 await bidi.send("browsingContext.close", { context: reopened.context });
             } finally {
                 await evaluate(bidi, main, "api.storage.local.remove('tmuxSessions')");
