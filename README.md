@@ -20,6 +20,7 @@ vim, tmux, htop, colors, mouse support and resizing.
 - Find in the scrollback (Cmd+F on macOS, Ctrl+Shift+F elsewhere)
 - Cmd+click (Ctrl+click off macOS) opens links
 - Selecting text with the mouse copies it
+- Programs that support the kitty keyboard protocol, such as Claude Code, can tell Shift+Enter from Enter
 - Press Enter after the shell exits to start a new one
 - Settings for font, size, theme (dark, light or follow the system), scrollback and Option as Meta
 - Flow control, so a command that floods output can't freeze the tab

@@ -422,6 +422,20 @@ try {
         }
     });
 
+    await check("Shift+Enter reaches programs that ask for the kitty keyboard protocol", async () => {
+        const pressShiftEnter = () => key(main, { key: "Enter", code: "Enter", keyCode: 13, modifiers: SHIFT, text: "\r" });
+        await run(main, 'clear; read -r line; echo "got-$((1+1))=[$line]"');
+        await sleep(500);
+        await pressShiftEnter();
+        await waitForText(main, /^got-2=\[\]$/m);
+
+        // A program that pushes kitty keyboard flags gets Shift+Enter as its own key, read here as raw bytes
+        await run(main, "printf '\\033[>1u'; stty raw -echo; head -c 7 | od -An -tx1; stty sane; printf '\\033[<u'");
+        await waitUntil(() => evaluate(main, "busy"), "head to start", 5000);
+        await pressShiftEnter();
+        await waitForText(main, /1b +5b +31 +33 +3b +32 +75/);
+    });
+
     await check("settings apply to open terminals", async () => {
         await evaluate(main, `api.storage.local.set({ fontSize: 17, theme: "light" })`);
         await waitUntil(

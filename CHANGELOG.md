@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Text selected with the mouse is copied to the clipboard, with a setting to turn that off
 - Option+drag on macOS selects text in programs that use the mouse, such as vim with mouse support on
+- Programs that ask for the kitty keyboard protocol, such as Claude Code, can tell Shift+Enter from Enter
 - An update from Firefox Add-ons waits until Firefox restarts, so it no longer closes open terminals
 
 ### Changed

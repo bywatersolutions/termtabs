@@ -21,6 +21,8 @@ const optionsUrl = `moz-extension://${extensionUuid}/options.html`;
 const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
 
 // WebDriver key codes
+// WebDriver calls the main Enter key Return; its Enter is the one on the keypad
+const RETURN = String.fromCharCode(0xe006);
 const ENTER = String.fromCharCode(0xe007);
 const SHIFT = String.fromCharCode(0xe008);
 const ALT = String.fromCharCode(0xe00a);
@@ -332,6 +334,19 @@ try {
             await evaluate(bidi, main, "term.clearSelection()");
             await run(bidi, main, "printf '\\e[?1000l'");
         }
+    });
+
+    await check("Shift+Enter reaches programs that ask for the kitty keyboard protocol", async () => {
+        await run(bidi, main, 'clear; read -r line; echo "got-$((1+1))=[$line]"');
+        await sleep(500);
+        await keys(bidi, main, chord([SHIFT], RETURN));
+        await waitForText(bidi, main, /^got-2=\[\]$/m);
+
+        // A program that pushes kitty keyboard flags gets Shift+Enter as its own key, read here as raw bytes
+        await run(bidi, main, "printf '\\033[>1u'; stty raw -echo; head -c 7 | od -An -tx1; stty sane; printf '\\033[<u'");
+        await waitUntil(() => evaluate(bidi, main, "busy"), "head to start", 5000);
+        await keys(bidi, main, chord([SHIFT], RETURN));
+        await waitForText(bidi, main, /1b +5b +31 +33 +3b +32 +75/);
     });
 
     await check("a long command that finishes out of view notifies", async () => {

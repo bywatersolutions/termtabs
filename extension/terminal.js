@@ -61,6 +61,8 @@ function terminalOptions() {
         macOptionIsMeta: settings.optionIsMeta,
         // Lets Option+drag select text in programs that use the mouse, as Shift+drag does off macOS
         macOptionClickForcesSelection: true,
+        // Programs that ask for it, such as Claude Code, can then tell Shift+Enter from Enter; others still get Enter
+        vtExtensions: { kittyKeyboard: true },
         theme: THEMES[themeName] ?? THEMES.dark,
     };
 }
