@@ -21,6 +21,7 @@ const optionsUrl = `chrome-extension://${extensionId}/options.html`;
 const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
 
 // DevTools protocol modifier bits
+const ALT = 1;
 const CTRL = 2;
 const META = 4;
 const SHIFT = 8;
@@ -385,6 +386,39 @@ try {
         } finally {
             await main.send("Emulation.setFocusEmulationEnabled", { enabled: false });
             await evaluate(main, "term.clearSelection()");
+        }
+    });
+
+    await check(`${isMac ? "Option" : "Shift"}+drag selects in a program that uses the mouse`, async () => {
+        await run(main, "clear; printf '\\e[?1000h'; echo drag-$((4+4))-me");
+        await waitForText(main, /^drag-8-me$/m);
+        assert.notEqual(await evaluate(main, "term.modes.mouseTrackingMode"), "none");
+        const { x, y, cellWidth } = await evaluate(
+            main,
+            `(() => {
+                const buffer = term.buffer.active;
+                const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+                const cellWidth = screen.width / term.cols;
+                for (let row = 0; row < term.rows; row++) {
+                    if (buffer.getLine(buffer.viewportY + row).translateToString(true) === "drag-8-me") {
+                        return { x: screen.left + cellWidth / 4, y: screen.top + (screen.height / term.rows) * (row + 0.5), cellWidth };
+                    }
+                }
+            })()`,
+        );
+        await evaluate(main, "copied.length = 0");
+        await main.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+        try {
+            const modifiers = isMac ? ALT : SHIFT;
+            const end = { x: x + cellWidth * 12, y };
+            await main.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, modifiers, button: "left", buttons: 1, clickCount: 1 });
+            await main.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...end, modifiers, button: "left", buttons: 1 });
+            await main.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...end, modifiers, button: "left", clickCount: 1 });
+            assert.deepEqual(await waitUntil(() => evaluate(main, "copied[0]"), "the copy", 3000), { text: "drag-8-me", ok: true });
+        } finally {
+            await main.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            await evaluate(main, "term.clearSelection()");
+            await run(main, "printf '\\e[?1000l'");
         }
     });
 

@@ -59,6 +59,8 @@ function terminalOptions() {
         fontSize: settings.fontSize,
         scrollback: settings.scrollback,
         macOptionIsMeta: settings.optionIsMeta,
+        // Lets Option+drag select text in programs that use the mouse, as Shift+drag does off macOS
+        macOptionClickForcesSelection: true,
         theme: THEMES[themeName] ?? THEMES.dark,
     };
 }

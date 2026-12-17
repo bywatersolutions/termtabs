@@ -89,6 +89,7 @@ messaging hosts; a browser from your distribution's packages or the vendor's own
 | New terminal tab | Cmd+Option+T (Firefox), Option+Shift+T (Chromium) | Alt+Shift+T |
 | Find in scrollback | Cmd+F | Ctrl+Shift+F |
 | Open a link | Cmd+click | Ctrl+click |
+| Select in a program that uses the mouse | Option+drag | Shift+drag |
 | Restart after exit | Enter | Enter |
 
 Change the new tab shortcut with the *Change shortcut* button in the settings, or in `about:addons`

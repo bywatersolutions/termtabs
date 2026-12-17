@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Text selected with the mouse is copied to the clipboard, with a setting to turn that off
+- Option+drag on macOS selects text in programs that use the mouse, such as vim with mouse support on
 - An update from Firefox Add-ons waits until Firefox restarts, so it no longer closes open terminals
 
 ### Changed

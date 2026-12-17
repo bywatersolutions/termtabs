@@ -23,6 +23,7 @@ const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
 // WebDriver key codes
 const ENTER = String.fromCharCode(0xe007);
 const SHIFT = String.fromCharCode(0xe008);
+const ALT = String.fromCharCode(0xe00a);
 const CONTROL = String.fromCharCode(0xe009);
 const ESCAPE = String.fromCharCode(0xe00c);
 const META = String.fromCharCode(0xe03d);
@@ -269,6 +270,67 @@ try {
             assert.deepEqual(JSON.parse(copied), { text: "copy-7-me", ok: true });
         } finally {
             await evaluate(bidi, main, "term.clearSelection()");
+        }
+    });
+
+    await check(`${isMac ? "Option" : "Shift"}+drag selects in a program that uses the mouse`, async () => {
+        await run(bidi, main, "clear; printf '\\e[?1000h'; echo drag-$((4+4))-me");
+        await waitForText(bidi, main, /^drag-8-me$/m);
+        assert.notEqual(await evaluate(bidi, main, "term.modes.mouseTrackingMode"), "none");
+        const { x, y, cellWidth } = JSON.parse(
+            await evaluate(
+                bidi,
+                main,
+                `(() => {
+                    const buffer = term.buffer.active;
+                    const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+                    const cellWidth = screen.width / term.cols;
+                    for (let row = 0; row < term.rows; row++) {
+                        if (buffer.getLine(buffer.viewportY + row).translateToString(true) === "drag-8-me") {
+                            const y = screen.top + (screen.height / term.rows) * (row + 0.5);
+                            return JSON.stringify({ x: screen.left + cellWidth / 4, y, cellWidth });
+                        }
+                    }
+                })()`,
+            ),
+        );
+        await evaluate(bidi, main, "copied.length = 0");
+        const modifier = isMac ? ALT : SHIFT;
+        try {
+            // The key source holds the modifier down for the whole drag, one action per tick alongside the pointer's
+            await bidi.send("input.performActions", {
+                context: main,
+                actions: [
+                    {
+                        type: "key",
+                        id: "modifier",
+                        actions: [
+                            { type: "keyDown", value: modifier },
+                            { type: "pause" },
+                            { type: "pause" },
+                            { type: "pause" },
+                            { type: "keyUp", value: modifier },
+                        ],
+                    },
+                    {
+                        type: "pointer",
+                        id: "mouse",
+                        parameters: { pointerType: "mouse" },
+                        actions: [
+                            { type: "pointerMove", x: Math.round(x), y: Math.round(y) },
+                            { type: "pointerDown", button: 0 },
+                            { type: "pointerMove", x: Math.round(x + cellWidth * 12), y: Math.round(y) },
+                            { type: "pointerUp", button: 0 },
+                            { type: "pause" },
+                        ],
+                    },
+                ],
+            });
+            const copied = await waitUntil(() => evaluate(bidi, main, "copied.length && JSON.stringify(copied[0])"), "the copy", 3000);
+            assert.deepEqual(JSON.parse(copied), { text: "drag-8-me", ok: true });
+        } finally {
+            await evaluate(bidi, main, "term.clearSelection()");
+            await run(bidi, main, "printf '\\e[?1000l'");
         }
     });
 
