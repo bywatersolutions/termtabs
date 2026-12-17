@@ -12,6 +12,7 @@
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnwcngJT/xd7Rpt2/mnv4FP0FLsA6p58DSd6ytrE6PS0GzPO051TsRQgEuwiR532XJv3UCfoxfEPCLTDWd/w1JUDP65p9ujJm7c9ILMr4RkPFAfQbVVw1RS46bha2Mgl6JEQXrQ/tXPP2vSYRzSvg0WDOPCjxAQ/GRMc7BkaReScyI0aPrV52+FqUOMNw5srXn6ACjZuXT0IsTDXkOHu5Kkl+fbzz742ShKpdewS6vGsvzcGgcnpKKvVRBooJy0G7eixKNgrUKu6w5iNSjP8Cgf3sjGk7m2GJNVKMbF1vB6uCDcuoGHV/OM0AB1nMfQOl8t05qFjnT5XleQoXVMQEtwIDAQAB",
   "permissions": [
+    "clipboardWrite",
     "nativeMessaging",
     "notifications",
     "storage"
