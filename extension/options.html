@@ -32,6 +32,8 @@
             <label class="check"><input id="confirmClose" type="checkbox"> Ask before closing a tab that is running a command</label>
             <label class="check"><input id="inheritDirectory" type="checkbox"> Open new terminal tabs in the current terminal's directory</label>
             <label class="check"><input id="copyOnSelect" type="checkbox"> Copy text when it is selected with the mouse</label>
+            <label class="check"><input id="osc52Clipboard" type="checkbox"> Let programs copy to the clipboard
+                <small>Programs such as tmux, or vim over ssh, can then set the clipboard with an OSC 52 sequence. So can any output, such as a file shown with cat.</small></label>
             <label class="check"><input id="notifyWhenDone" type="checkbox"> Notify when a long command finishes while its tab is out of view
                 <small>The tab's icon also shows an amber dot while a command runs and a green one when it finished unseen.</small></label>
             <label>Long means at least this many seconds <input id="notifyAfterSeconds" type="number" min="0" max="86400" step="1"></label>

@@ -278,6 +278,18 @@ async function start() {
     });
     new ResizeObserver(() => fitAddon.fit()).observe(container);
 
+    // OSC 52 lets a program set the clipboard, even from the far end of ssh. Reading the clipboard is never allowed.
+    term.parser.registerOscHandler(52, (data) => {
+        const text = data.slice(data.indexOf(";") + 1);
+        if (settings.osc52Clipboard && !replaying && text !== "?") {
+            // Any output can carry the sequence, so text that isn't base64 is ignored rather than failing the write
+            try {
+                navigator.clipboard.writeText(new TextDecoder().decode(base64ToBytes(text)));
+            } catch {}
+        }
+        return true;
+    });
+
     // Copying when the button is released, not on every change, keeps a drag from filling clipboard managers with
     // partial selections. Only mouse selections started in the terminal count, so Find's matches aren't copied.
     let selecting = false;

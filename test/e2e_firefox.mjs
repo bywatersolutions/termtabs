@@ -350,6 +350,26 @@ try {
         await waitForText(bidi, main, /1b +5b +31 +33 +3b +32 +75/);
     });
 
+    await check("OSC 52 copies only with the setting on", async () => {
+        const copy = (word) => run(bidi, main, `printf '\\e]52;c;%s\\a' "$(printf ${word}-%s 52 | base64)"; echo sent-$((2*3))`);
+        await evaluate(bidi, main, "copied.length = 0");
+        try {
+            await run(bidi, main, "clear");
+            await copy("off");
+            await waitForText(bidi, main, /^sent-6$/m);
+            await sleep(500);
+            assert.equal(await evaluate(bidi, main, "copied.length"), 0);
+
+            await evaluate(bidi, main, "api.storage.local.set({ osc52Clipboard: true })");
+            await waitUntil(() => evaluate(bidi, main, "settings.osc52Clipboard"), "the setting to apply", 3000);
+            await copy("osc");
+            const copied = await waitUntil(() => evaluate(bidi, main, "copied.length && JSON.stringify(copied[0])"), "the copy", 3000);
+            assert.deepEqual(JSON.parse(copied), { text: "osc-52", ok: true });
+        } finally {
+            await evaluate(bidi, main, "api.storage.local.remove('osc52Clipboard')");
+        }
+    });
+
     await check("a long command that finishes out of view notifies", async () => {
         const favicon = () => evaluate(bidi, main, "favicon.getAttribute('href')");
         const waitForBusy = (value) =>

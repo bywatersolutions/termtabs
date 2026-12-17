@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
     confirmClose: true,
     inheritDirectory: true,
     copyOnSelect: true,
+    osc52Clipboard: false,
     keepSessions: false,
     sessionExpireDays: 7,
     notifyWhenDone: true,

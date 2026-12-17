@@ -21,6 +21,7 @@ vim, tmux, htop, colors, mouse support and resizing.
 - Find in the scrollback (Cmd+F on macOS, Ctrl+Shift+F elsewhere)
 - Cmd+click (Ctrl+click off macOS) opens links
 - Selecting text with the mouse copies it
+- Optionally, programs can set the clipboard with OSC 52, even over ssh
 - Programs that support the kitty keyboard protocol, such as Claude Code, can tell Shift+Enter from Enter
 - Press Enter after the shell exits to start a new one
 - Settings for font, size, theme (dark, light or follow the system), scrollback and Option as Meta
@@ -111,6 +112,9 @@ terminals right away.
 - **Ask before closing a tab that is running a command:** on by default
 - **Open new terminal tabs in the current terminal's directory:** on by default
 - **Copy text when it is selected with the mouse:** on by default
+- **Let programs copy to the clipboard:** off by default. Programs such as tmux, or vim over ssh, can then set
+  the clipboard with an OSC 52 sequence. So can any output, such as a file shown with `cat`, so turn it on only
+  if you need it. Programs can never read the clipboard.
 - **Notify when a long command finishes while its tab is out of view:** on by default, for commands that ran
   at least 10 seconds (also a setting). "Out of view" means another tab is in front or the browser window
   isn't focused.

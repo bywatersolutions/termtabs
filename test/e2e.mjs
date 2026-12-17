@@ -437,6 +437,27 @@ try {
         await waitForText(main, /1b +5b +31 +33 +3b +32 +75/);
     });
 
+    await check("OSC 52 copies only with the setting on", async () => {
+        const copy = (word) => run(main, `printf '\\e]52;c;%s\\a' "$(printf ${word}-%s 52 | base64)"; echo sent-$((2*3))`);
+        await evaluate(main, "copied.length = 0");
+        await main.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+        try {
+            await run(main, "clear");
+            await copy("off");
+            await waitForText(main, /^sent-6$/m);
+            await sleep(500);
+            assert.deepEqual(await evaluate(main, "copied"), []);
+
+            await evaluate(main, "api.storage.local.set({ osc52Clipboard: true })");
+            await waitUntil(() => evaluate(main, "settings.osc52Clipboard"), "the setting to apply", 3000);
+            await copy("osc");
+            assert.deepEqual(await waitUntil(() => evaluate(main, "copied[0]"), "the copy", 3000), { text: "osc-52", ok: true });
+        } finally {
+            await main.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            await evaluate(main, "api.storage.local.remove('osc52Clipboard')");
+        }
+    });
+
     await check("settings apply to open terminals", async () => {
         await evaluate(main, `api.storage.local.set({ fontSize: 17, theme: "light" })`);
         await waitUntil(

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Option+drag on macOS selects text in programs that use the mouse, such as vim with mouse support on
 - Programs that ask for the kitty keyboard protocol, such as Claude Code, can tell Shift+Enter from Enter
 - An update from Firefox Add-ons waits until Firefox restarts, so it no longer closes open terminals
+- A setting to let programs, such as tmux or vim over ssh, copy to the clipboard with OSC 52
 - Sessions left detached with nothing running end after 7 days, with a setting to change or turn that off
 
 ### Changed
