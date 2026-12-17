@@ -13,10 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Option+drag on macOS selects text in programs that use the mouse, such as vim with mouse support on
 - Programs that ask for the kitty keyboard protocol, such as Claude Code, can tell Shift+Enter from Enter
 - An update from Firefox Add-ons waits until Firefox restarts, so it no longer closes open terminals
+- Sessions left detached with nothing running end after 7 days, with a setting to change or turn that off
 
 ### Changed
 
 - TermTabs is listed on Firefox Add-ons, which installs it and keeps it up to date
+- Sessions no longer need tmux. A reattached session shows its recent output, so scrollback, Find and mouse
+  selection work, and its tab shows running commands and sends notifications like any other. The setting
+  is now *Keep new terminals running when their tabs close*, so turn it on again if you used tmux sessions;
+  sessions started in tmux keep running there.
+- Closing a session tab no longer asks first, since closing only detaches
 
 ## [0.1.0] - 2026-12-15
 

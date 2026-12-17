@@ -4,10 +4,11 @@
 // Testing (branded Chrome ignores it). Set BROWSER to its binary; screenshots go to SCREENSHOT_DIR when set.
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { endSessions, hostPath, makeSessionDir } from "./sessions.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const isMac = process.platform === "darwin";
@@ -18,7 +19,6 @@ const debuggingPort = 9333;
 const extensionId = "bbcnjlhfcooaheameeeielbgodgdokbb";
 const terminalUrl = `chrome-extension://${extensionId}/terminal.html`;
 const optionsUrl = `chrome-extension://${extensionId}/options.html`;
-const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
 
 // DevTools protocol modifier bits
 const ALT = 1;
@@ -189,6 +189,7 @@ async function check(name, body) {
 // Chromium on Linux reads native host manifests from the profile in use. On macOS it only reads the default
 // profile's folder, so run install.sh before this there.
 const profile = mkdtempSync(path.join(tmpdir(), "termtabs-e2e-"));
+const sessionDir = makeSessionDir();
 const hostManifest = path.join(profile, "NativeMessagingHosts", "termtabs.json");
 mkdirSync(path.dirname(hostManifest));
 writeFileSync(
@@ -196,7 +197,7 @@ writeFileSync(
     JSON.stringify({
         name: "termtabs",
         description: "TermTabs pty host",
-        path: path.join(repo, "host", "termtabs_host.py"),
+        path: hostPath,
         type: "stdio",
         allowed_origins: [`chrome-extension://${extensionId}/`],
     }),
@@ -213,7 +214,7 @@ const browserProcess = spawn(
         `--load-extension=${path.join(repo, "extension")}`,
         "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", env: { ...process.env, TERMTABS_SESSION_DIR: sessionDir } },
 );
 const browserExited = new Promise((resolve) => browserProcess.on("exit", resolve));
 
@@ -527,98 +528,99 @@ try {
         await browser.send("Target.closeTarget", { targetId: page.targetId });
     });
 
-    await check(hasTmux ? "tmux tabs reattach after closing" : "tmux setting falls back to a shell without tmux", async () => {
-        await evaluate(worker, "api.storage.local.set({ tmuxSessions: true })");
+    await check("session tabs reattach with their output and no replayed answers", async () => {
+        await evaluate(worker, "api.storage.local.set({ keepSessions: true })");
+        let search;
         try {
             const page = await openTerminal(browser);
-            const search = await waitUntil(async () => {
+            search = await waitUntil(async () => {
                 const value = await evaluate(page, "location.search");
                 return /session=termtabs-[0-9a-f]+/.test(value) && value;
             }, "a session name in the URL");
+            await run(page, "export TERMTABS_MARK=kept; echo kept-$((2+3))");
+            await waitForText(page, /^kept-5$/m);
 
-            if (!hasTmux) {
-                await waitForText(page, /tmux is not installed, starting a plain shell instead/);
-                await browser.send("Target.closeTarget", { targetId: page.targetId });
-                return;
-            }
+            // The cursor position query is answered now. Answered again on reattach, the reply would reach 'head'.
+            await run(page, "printf '\\e[6n'; read -rs -d R; stty raw -echo; head -c 1 | od -An -tx1; stty sane");
+            await waitUntil(() => evaluate(page, "busy"), "head to start", 5000);
 
-            await run(page, "export TERMTABS_MARK=kept");
-            await sleep(1000);
-            await browser.send("Target.closeTarget", { targetId: page.targetId });
-            const reopened = await openTerminal(browser, `${terminalUrl}${search}`);
-            await run(reopened, 'echo "mark=$TERMTABS_MARK;"');
-            await waitForText(reopened, /mark=kept;/);
-            await run(reopened, "tmux kill-session");
-
-            // Closing the tab before tmux runs the command would only detach, leaving the session behind
-            const name = new URLSearchParams(search).get("session");
-            await waitUntil(() => spawnSync("tmux", ["has-session", "-t", `=${name}`]).status !== 0, "the session to end", 5000);
-            await browser.send("Target.closeTarget", { targetId: reopened.targetId });
+            // Closing only detaches, so even a running command doesn't make the tab ask
+            let asked = false;
+            page.on("Page.javascriptDialogOpening", () => (asked = true));
+            page.send("Page.close").catch(() => {});
+            await waitUntil(async () => !(await listTargets()).some((t) => t.id === page.targetId), "the tab to close", 5000);
+            assert.equal(asked, false);
         } finally {
             await evaluate(worker, "api.storage.local.clear()");
         }
+
+        const reopened = await openTerminal(browser, `${terminalUrl}${search}`);
+        await waitForText(reopened, /^kept-5$/m);
+        await waitUntil(() => evaluate(reopened, "busy"), "the busy state of the running command", 5000);
+        await sleep(1000);
+        await reopened.send("Input.insertText", { text: "x" });
+        await waitForText(reopened, /^ *78 *$/m);
+        await run(reopened, 'echo "mark=$TERMTABS_MARK;"');
+        await waitForText(reopened, /mark=kept;/);
+        await run(reopened, "exit");
+        await waitForText(reopened, /press Enter to reattach/);
+        await browser.send("Target.closeTarget", { targetId: reopened.targetId });
     });
 
-    if (hasTmux) {
-        await check("the settings page attaches to and kills tmux sessions", async () => {
-            let name;
-            await evaluate(worker, "api.storage.local.set({ tmuxSessions: true })");
-            try {
-                const page = await openTerminal(browser);
-                name = await waitUntil(
-                    async () => new URL(await evaluate(page, "location.href")).searchParams.get("session"),
-                    "a session name in the URL",
-                );
-                await run(page, "export TERMTABS_MARK=listed");
-                await sleep(1000);
-                await browser.send("Target.closeTarget", { targetId: page.targetId });
-            } finally {
-                await evaluate(worker, "api.storage.local.clear()");
-            }
+    await check("the settings page attaches to and kills sessions", async () => {
+        let name;
+        await evaluate(worker, "api.storage.local.set({ keepSessions: true })");
+        try {
+            const page = await openTerminal(browser);
+            name = await waitUntil(
+                async () => new URL(await evaluate(page, "location.href")).searchParams.get("session"),
+                "a session name in the URL",
+            );
+            await run(page, "export TERMTABS_MARK=listed");
+            await sleep(1000);
+            await browser.send("Target.closeTarget", { targetId: page.targetId });
+        } finally {
+            await evaluate(worker, "api.storage.local.clear()");
+        }
 
-            const options = await openPage(browser, optionsUrl);
-            try {
-                await waitUntil(async () => {
-                    await click(options, "document.getElementById('refresh')");
-                    await sleep(300);
-                    return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
-                }, "the closed tab's session to be listed as detached");
+        const options = await openPage(browser, optionsUrl);
+        await waitUntil(async () => {
+            await click(options, "document.getElementById('refresh')");
+            await sleep(300);
+            return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
+        }, "the closed tab's session to be listed as detached");
 
-                const before = new Set((await listTargets()).map((t) => t.id));
-                await click(options, sessionButton(name, "Attach"));
-                const attachedTab = await waitUntil(
-                    async () => (await listTargets()).find((t) => !before.has(t.id) && t.url.includes(`session=${name}`)),
-                    "the attached tab",
-                );
-                const attached = await attach(attachedTab);
-                await waitUntil(() => evaluate(attached, "typeof term === 'object' && port !== null"), "terminal page to connect");
-                await run(attached, 'echo "mark=$TERMTABS_MARK;"');
-                await waitForText(attached, /mark=listed;/);
-                await browser.send("Target.closeTarget", { targetId: attached.targetId });
+        const before = new Set((await listTargets()).map((t) => t.id));
+        await click(options, sessionButton(name, "Attach"));
+        const attachedTab = await waitUntil(
+            async () => (await listTargets()).find((t) => !before.has(t.id) && t.url.includes(`session=${name}`)),
+            "the attached tab",
+        );
+        const attached = await attach(attachedTab);
+        await waitUntil(() => evaluate(attached, "typeof term === 'object' && port !== null"), "terminal page to connect");
+        await run(attached, 'echo "mark=$TERMTABS_MARK;"');
+        await waitForText(attached, /mark=listed;/);
+        await browser.send("Target.closeTarget", { targetId: attached.targetId });
 
-                await waitUntil(async () => {
-                    await click(options, "document.getElementById('refresh')");
-                    await sleep(300);
-                    return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
-                }, "the session to be detached again");
-                await click(options, sessionButton(name, "Kill"));
-                await waitUntil(() => evaluate(options, `${sessionRow(name)} === undefined`), "the session to leave the list");
-                assert.notEqual(spawnSync("tmux", ["has-session", "-t", `=${name}`]).status, 0);
-                await browser.send("Target.closeTarget", { targetId: options.targetId });
-            } finally {
-                spawnSync("tmux", ["kill-session", "-t", `=${name}`]);
-            }
-        });
-    }
+        await waitUntil(async () => {
+            await click(options, "document.getElementById('refresh')");
+            await sleep(300);
+            return evaluate(options, `${sessionRow(name)}?.cells[2].textContent === "No"`);
+        }, "the session to be detached again");
+        await click(options, sessionButton(name, "Kill"));
+        await waitUntil(() => evaluate(options, `${sessionRow(name)} === undefined`), "the session to leave the list");
+        assert.equal(existsSync(path.join(sessionDir, name)), false);
+        await browser.send("Target.closeTarget", { targetId: options.targetId });
+    });
 
     await check("options page reaches the host", async () => {
         const page = await openPage(browser, optionsUrl);
-        const message = await waitUntil(
-            () => evaluate(page, "document.getElementById('sessions-message').textContent"),
-            "the sessions message",
+        // A session left by an earlier check shows the table instead of a message
+        await waitUntil(
+            () => evaluate(page, "!document.getElementById('sessions').hidden || document.getElementById('sessions-message').textContent"),
+            "the sessions list",
         );
-        assert.doesNotMatch(message, /Could not reach/);
-        if (!hasTmux) assert.equal(message, "tmux is not installed.");
+        assert.doesNotMatch(await evaluate(page, "document.getElementById('sessions-message').textContent"), /Could not reach|unavailable/);
         await screenshot(page, "options");
         await browser.send("Target.closeTarget", { targetId: page.targetId });
     });
@@ -638,6 +640,7 @@ try {
     browserProcess.kill();
     await browserExited;
     rmSync(profile, { recursive: true, force: true });
+    endSessions(sessionDir);
 }
 
 const failed = results.filter((passed) => !passed).length;

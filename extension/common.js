@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS = {
     confirmClose: true,
     inheritDirectory: true,
     copyOnSelect: true,
-    tmuxSessions: false,
+    keepSessions: false,
+    sessionExpireDays: 7,
     notifyWhenDone: true,
     notifyAfterSeconds: 10,
 };

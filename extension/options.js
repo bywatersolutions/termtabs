@@ -41,7 +41,7 @@ function renderSessions(reply) {
     tbody.replaceChildren();
     sessionsTable.hidden = !reply.sessions.length;
 
-    if (!reply.tmux) sessionsMessage.textContent = "tmux is not installed.";
+    if (reply.error) sessionsMessage.textContent = `Sessions are unavailable: ${reply.error}`;
     else if (!reply.sessions.length) sessionsMessage.textContent = "No TermTabs sessions are running.";
     else sessionsMessage.textContent = "";
 

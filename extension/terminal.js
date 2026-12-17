@@ -50,6 +50,7 @@ let busySince = 0;
 let finishedUnseen = false;
 let tabId = null;
 let session = params.get("session");
+let replaying = false;
 const cwdRequests = [];
 
 function terminalOptions() {
@@ -140,6 +141,7 @@ function seen() {
 function stop(reason) {
     port = null;
     busy = false;
+    replaying = false;
     updateFavicon();
     for (const reply of cwdRequests.splice(0)) reply(null);
     const next = session ? "reattach" : "start a new shell";
@@ -162,6 +164,15 @@ function connect() {
             term.write(bytes, () => {
                 if (port === thisPort) thisPort.postMessage({ type: "ack", bytes: bytes.length });
             });
+        } else if (message.type === "replay") {
+            // A reattached session sends its recent output again. Queries in it, such as for the cursor position,
+            // were answered the first time, so the answers xterm.js gives until the replay is drawn are dropped.
+            if (message.value) {
+                replaying = true;
+                term.reset();
+            } else {
+                term.write("", () => (replaying = false));
+            }
         } else if (message.type === "busy") {
             setBusy(message.value);
         } else if (message.type === "cwd") {
@@ -189,7 +200,10 @@ function connect() {
 
     const spawn = { type: "spawn", cols: term.cols, rows: term.rows };
     if (params.get("cwd")) spawn.cwd = params.get("cwd");
-    if (session) spawn.session = session;
+    if (session) {
+        spawn.session = session;
+        spawn.expireDays = settings.sessionExpireDays;
+    }
     send(spawn);
 }
 
@@ -225,7 +239,7 @@ function isFindShortcut(event) {
 async function start() {
     settings = await loadSettings();
 
-    if (!session && settings.tmuxSessions) {
+    if (!session && settings.keepSessions) {
         // Keeping the session name in the URL lets a reopened or restored tab reattach to the same session
         session = `termtabs-${randomId()}`;
         params.set("session", session);
@@ -247,6 +261,7 @@ async function start() {
     term.focus();
 
     term.onData((data) => {
+        if (replaying) return;
         if (port) {
             send({ type: "input", data: bytesToBase64(encoder.encode(data)) });
         } else if (data.includes("\r")) {
@@ -254,7 +269,9 @@ async function start() {
             connect();
         }
     });
-    term.onBinary((data) => send({ type: "input", data: btoa(data) }));
+    term.onBinary((data) => {
+        if (!replaying) send({ type: "input", data: btoa(data) });
+    });
     term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
     term.onTitleChange((title) => {
         document.title = title || "Terminal";
@@ -311,8 +328,9 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
 });
 
+// Closing a session's tab only detaches, so nothing is lost
 addEventListener("beforeunload", (event) => {
-    if (settings.confirmClose && busy && port) {
+    if (settings.confirmClose && busy && port && !session) {
         event.preventDefault();
         event.returnValue = "";
     }

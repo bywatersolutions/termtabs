@@ -7,12 +7,16 @@ import os
 import re
 import secrets
 import select
+import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HOST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host")
 HOST = os.path.join(HOST_DIR, "termtabs_host.py")
@@ -35,8 +39,9 @@ def request(message):
 
 
 class Host:
-    def __init__(self, cols=80, rows=24, cwd=None, session=None, auto_ack=True):
-        self.process = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(self, cols=80, rows=24, cwd=None, session=None, expire_days=None, auto_ack=True):
+        # A process group of its own, as a browser gives it, which a test can kill without killing itself
+        self.process = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         self.buffer = b""
         self.output = bytearray()
         self.received_bytes = 0
@@ -49,6 +54,8 @@ class Host:
             spawn["cwd"] = cwd
         if session:
             spawn["session"] = session
+        if expire_days is not None:
+            spawn["expireDays"] = expire_days
         self.send(spawn)
 
     def send(self, message):
@@ -246,44 +253,127 @@ class HostTest(unittest.TestCase):
 
     def test_invalid_session_name_falls_back_to_shell(self):
         host = self.start_host(session="termtabs-x; touch /tmp/oops")
-        self.assertIn("invalid tmux session name", host.wait_for_message("error")["message"])
+        self.assertIn("invalid session name", host.wait_for_message("error")["message"])
         host.type("echo marker-$((40+2))\n")
         host.wait_for(rb"marker-42")
 
     def test_sessions_request_without_spawn(self):
         reply = request({"type": "sessions"})
         self.assertEqual(reply["type"], "sessions")
-        self.assertEqual(reply["tmux"], termtabs_host.find_tmux() is not None)
+        self.assertIsInstance(reply["sessions"], list)
 
 
-@unittest.skipUnless(termtabs_host.find_tmux(), "tmux is not installed")
-class TmuxTest(unittest.TestCase):
+class ModeTrackerTest(unittest.TestCase):
+    def restore(self, *chunks):
+        tracker = termtabs_host.ModeTracker()
+        for chunk in chunks:
+            tracker.feed(chunk)
+        return tracker.restoring_sequence()
+
+    def test_dec_modes_and_title(self):
+        self.assertEqual(self.restore(b"\x1b[?1;2004h\x1b]0;hi\x07"), b"\x1b[?1h\x1b[?2004h\x1b]0;hi\x07")
+        self.assertEqual(self.restore(b"\x1b[?2004h\x1b[?2004l\x1b[?25l"), b"\x1b[?25l")
+        self.assertEqual(self.restore(b"\x1b]2;a\x1b", b"\\"), b"\x1b]0;a\x07")
+        self.assertEqual(self.restore(b"\x1b=\x1b[?1049h"), b"\x1b[?1049h\x1b=")
+
+    def test_sequences_split_across_chunks(self):
+        self.assertEqual(self.restore(b"\x1b", b"[?10", b"49h"), b"\x1b[?1049h")
+        self.assertEqual(self.restore(b"\x1b[", b">5", b"u"), b"\x1b[>5u")
+
+    def test_kitty_keyboard_flags(self):
+        cases = [
+            (b"\x1b[>5u", b"\x1b[>5u"),
+            (b"\x1b[>5u\x1b[<u", b""),
+            (b"\x1b[>1u\x1b[>5u\x1b[<u", b"\x1b[>1u"),
+            (b"\x1b[>1u\x1b[<9u", b""),
+            (b"\x1b[=3u", b"\x1b[>3u"),
+            (b"\x1b[>1u\x1b[=4;2u", b"\x1b[>5u"),
+            (b"\x1b[>5u\x1b[=1;3u", b"\x1b[>4u"),
+            (b"\x1b[?u\x1b[u", b""),
+            (b"\x1b[>5u\x1bc", b""),
+        ]
+        for output, expected in cases:
+            self.assertEqual(self.restore(output), expected, output)
+
+    def test_each_screen_has_its_own_kitty_flags(self):
+        self.assertEqual(self.restore(b"\x1b[>5u\x1b[?1049h\x1b[>1u"), b"\x1b[>5u\x1b[?1049h\x1b[>1u")
+        self.assertEqual(self.restore(b"\x1b[>5u\x1b[?1049h\x1b[>1u\x1b[?1049l"), b"\x1b[>5u")
+        self.assertEqual(self.restore(b"\x1b[?1049h\x1b[>1u\x1b[?1049l\x1b[?1049h"), b"\x1b[?1049h")
+
+
+class SessionTest(unittest.TestCase):
     def setUp(self):
+        # A short private directory, since Unix socket paths are limited to about 100 bytes
+        self.directory = tempfile.mkdtemp(prefix="tt")
+        environment = mock.patch.dict(os.environ, {"TERMTABS_SESSION_DIR": self.directory})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.addCleanup(self.end_all_sessions)
         self.session = "termtabs-test" + secrets.token_hex(4)
-        tmux = termtabs_host.find_tmux()
-        self.addCleanup(subprocess.run, [tmux, "kill-session", "-t", f"={self.session}"], capture_output=True)
+
+    def end_all_sessions(self):
+        for name in os.listdir(self.directory):
+            if termtabs_host.SESSION_NAME.match(name):
+                termtabs_host.kill_session(name)
+        shutil.rmtree(self.directory, ignore_errors=True)
 
     def start_host(self, **options):
         host = Host(session=self.session, **options)
         self.addCleanup(host.close)
         return host
 
-    def session_names(self):
-        return [session["name"] for session in request({"type": "sessions"})["sessions"]]
+    def detach(self, host):
+        host.process.stdin.close()
+        self.assertEqual(host.process.wait(timeout=TIMEOUT), 0)
 
-    def test_session_survives_closing_the_tab(self):
+    def sessions(self):
+        return {session["name"]: session for session in request({"type": "sessions"})["sessions"]}
+
+    def wait_until(self, check, description, timeout=TIMEOUT):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if check():
+                return
+            time.sleep(0.1)
+        self.fail(f"timed out waiting for {description}")
+
+    def test_session_survives_closing_the_tab_and_replays_output(self):
         first = self.start_host()
         first.type("export TERMTABS_MARK=survived; echo marker-$((40+2))\n")
         first.wait_for(rb"marker-42")
-        first.process.stdin.close()
-        self.assertEqual(first.process.wait(timeout=TIMEOUT), 0)
-        self.assertIn(self.session, self.session_names())
+
+        # This prints after the tab has gone, so only the replay can show it
+        first.type("sleep 1; echo detached-$((6*7))\n")
+        self.detach(first)
+        self.wait_until(lambda: self.sessions().get(self.session, {}).get("attached") == 0, "the session to detach")
+        time.sleep(1.5)
+
+        second = self.start_host()
+        second.wait_for_message("replay", lambda message: message["value"] is True)
+        second.wait_for(rb"detached-42")
+        second.wait_for_message("replay", lambda message: message["value"] is False)
+        second.type('echo "mark=$TERMTABS_MARK;"\n')
+        second.wait_for(rb"mark=survived;")
+
+    def test_session_survives_the_browser_killing_the_host(self):
+        first = self.start_host()
+        first.type("export TERMTABS_MARK=survived; echo marker-$((40+2))\n")
+        first.wait_for(rb"marker-42")
+        os.killpg(first.process.pid, signal.SIGKILL)
+        first.process.wait(timeout=TIMEOUT)
 
         second = self.start_host()
         second.type('echo "mark=$TERMTABS_MARK;"\n')
         second.wait_for(rb"mark=survived;")
 
-    def test_cwd_reports_the_pane_directory(self):
+    def test_attach_sizes_the_terminal_for_the_new_tab(self):
+        self.detach(self.start_host(cols=80, rows=24))
+        host = self.start_host(cols=100, rows=30)
+        host.type("stty size; echo size-$((6*7))\n")
+        host.wait_for(rb"30 100\r\n")
+        host.wait_for(rb"size-42")
+
+    def test_busy_and_cwd_in_a_session(self):
         directory = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(os.rmdir, directory)
         host = self.start_host()
@@ -292,19 +382,135 @@ class TmuxTest(unittest.TestCase):
         host.send({"type": "cwd"})
         self.assertEqual(host.wait_for_message("cwd")["path"], directory)
 
+        host.wait_for_quiet(1.5)
+        host.messages.clear()
+        host.type("sleep 3\n")
+        host.wait_for_message("busy", lambda message: message["value"] is True)
+        host.wait_for_message("busy", lambda message: message["value"] is False)
+
+    def test_sessions_lists_whether_a_tab_is_attached(self):
+        host = self.start_host()
+        host.type("echo marker-$((40+2))\n")
+        host.wait_for(rb"marker-42")
+        self.assertEqual(self.sessions()[self.session]["attached"], 1)
+        self.detach(host)
+        self.wait_until(lambda: self.sessions()[self.session]["attached"] == 0, "the session to detach")
+
     def test_kill_session(self):
         host = self.start_host()
         host.type("echo marker-$((40+2))\n")
         host.wait_for(rb"marker-42")
-        host.process.stdin.close()
-        host.process.wait(timeout=TIMEOUT)
+        self.detach(host)
 
         reply = request({"type": "kill_session", "name": self.session})
         self.assertNotIn(self.session, [session["name"] for session in reply["sessions"]])
+        self.assertFalse(os.path.exists(os.path.join(self.directory, self.session)))
+
+    def test_kill_session_ends_a_shell_that_ignores_the_hangup(self):
+        host = self.start_host()
+        host.type("trap '' HUP; echo marker-$((40+2)); sleep 8\n")
+        host.wait_for(rb"marker-42")
+        self.detach(host)
+
+        started = time.time()
+        reply = request({"type": "kill_session", "name": self.session})
+        self.assertNotIn(self.session, [session["name"] for session in reply["sessions"]])
+        self.assertLess(time.time() - started, 7)
 
     def test_kill_session_ignores_other_names(self):
         reply = request({"type": "kill_session", "name": "not-ours"})
         self.assertEqual(reply["type"], "sessions")
+
+    def test_shell_exit_ends_the_session(self):
+        host = self.start_host()
+        host.type("exit 4\n")
+        self.assertEqual(host.wait_for_exit(), 4)
+        self.assertEqual(host.process.wait(timeout=TIMEOUT), 0)
+        self.wait_until(lambda: not os.path.exists(os.path.join(self.directory, self.session)), "the socket to go")
+        self.assertEqual(os.listdir(self.directory), [])
+
+    def test_stale_socket_is_cleaned_up(self):
+        path = os.path.join(self.directory, self.session)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as dead:
+            dead.bind(path)
+        self.assertNotIn(self.session, self.sessions())
+        self.assertFalse(os.path.exists(path))
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as dead:
+            dead.bind(path)
+        host = self.start_host()
+        host.type("echo marker-$((40+2))\n")
+        host.wait_for(rb"marker-42")
+
+    def test_second_tab_takes_over(self):
+        first = self.start_host()
+        first.type("echo marker-$((40+2))\n")
+        first.wait_for(rb"marker-42")
+
+        second = self.start_host()
+        self.assertEqual(first.wait_for_message("error")["message"], "attached in another tab")
+        self.assertEqual(first.process.wait(timeout=TIMEOUT), 0)
+        second.type("echo second-$((6*7))\n")
+        second.wait_for(rb"second-42")
+
+    def test_output_while_detached_does_not_stall_the_shell(self):
+        finished = os.path.join(self.directory, "finished")
+        host = self.start_host()
+        host.type(f"seq 1 2000000; touch '{finished}'\n")
+        self.detach(host)
+        self.wait_until(lambda: os.path.exists(finished), "the command to finish while detached")
+
+    def test_replay_restores_the_modes_in_force_where_it_starts(self):
+        host = self.start_host()
+        host.type("printf '\\033[>5u\\033[?1049h\\033[>1u'; seq 1 400000; echo end-$((6*7))\n")
+        host.wait_for(rb"end-42")
+        self.detach(host)
+
+        # The modes were set long before the replay buffer's oldest byte, so the replay has to set them again
+        second = self.start_host()
+        second.wait_for_message("replay", lambda message: message["value"] is False)
+        self.assertTrue(bytes(second.output).startswith(b"\x1b[>5u\x1b[?1049h\x1b[>1u"), bytes(second.output[:40]))
+        self.assertLess(len(second.output), termtabs_host.REPLAY_BYTES + 4096)
+
+    def test_idle_session_expires_but_a_busy_one_waits(self):
+        # Expiry is in days, so a few seconds is a tiny fraction of one
+        host = self.start_host(expire_days=3 / 86400)
+        host.type("echo marker-$((40+2)); sleep 6\n")
+        host.wait_for(rb"marker-42")
+        self.detach(host)
+        time.sleep(4)
+        self.assertIn(self.session, self.sessions())
+        self.wait_until(lambda: self.session not in self.sessions(), "the session to expire")
+
+    def test_session_directory_must_be_private(self):
+        os.chmod(self.directory, 0o755)
+        self.addCleanup(os.chmod, self.directory, 0o700)
+        self.assertIn("only you can use", request({"type": "sessions"})["error"])
+
+        host = self.start_host()
+        self.assertIn("plain shell", host.wait_for_message("error")["message"])
+        host.type("echo marker-$((40+2))\n")
+        host.wait_for(rb"marker-42")
+
+    def test_symlinked_session_directory_is_refused(self):
+        link = self.directory + "-link"
+        os.symlink(self.directory, link)
+        self.addCleanup(os.unlink, link)
+        with mock.patch.dict(os.environ, {"TERMTABS_SESSION_DIR": link}):
+            self.assertIn("only you can use", request({"type": "sessions"})["error"])
+
+    def test_unknown_request_is_ignored(self):
+        host = self.start_host()
+        host.type("echo marker-$((40+2))\n")
+        host.wait_for(rb"marker-42")
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(TIMEOUT)
+            connection.connect(os.path.join(self.directory, self.session))
+            connection.sendall(frame({"type": "something-newer"}))
+            self.assertEqual(connection.recv(100), b"")
+        host.type("echo still-$((6*7))\n")
+        host.wait_for(rb"still-42")
 
 
 if __name__ == "__main__":

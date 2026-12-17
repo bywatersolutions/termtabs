@@ -12,7 +12,8 @@ vim, tmux, htop, colors, mouse support and resizing.
 - A new terminal tab from the toolbar button or a keyboard shortcut (Cmd+Option+T in Firefox on macOS,
   Alt+Shift+T elsewhere)
 - New tabs open in the directory of the terminal you opened them from
-- Optional tmux sessions that survive closing the tab or quitting the browser
+- Optional sessions that keep running when the tab closes or the browser quits, and come back with their
+  recent output
 - Asks before closing a tab that is running a command
 - The tab's icon shows when a command is running, and when one finished while you were looking elsewhere
 - A desktop notification when a long command finishes while its tab is out of view; click it to go back to
@@ -32,7 +33,6 @@ vim, tmux, htop, colors, mouse support and resizing.
   (`xcode-select --install`).
 - Firefox 142 or newer, or Chrome, Chromium or Brave
 - Node.js and npm, only to run the extension from source
-- tmux, only for tmux sessions
 
 ## Install
 
@@ -113,20 +113,23 @@ terminals right away.
 - **Copy text when it is selected with the mouse:** on by default
 - **Notify when a long command finishes while its tab is out of view:** on by default, for commands that ran
   at least 10 seconds (also a setting). "Out of view" means another tab is in front or the browser window
-  isn't focused. tmux tabs get no status or notifications, because the command runs inside tmux where
-  TermTabs can't see it.
-- **Run new terminal tabs inside tmux:** off by default, see below
+  isn't focused.
+- **Keep new terminals running when their tabs close:** off by default, see below
+- **End sessions left detached and idle this many days:** 7 by default, 0 for never
 
-## tmux sessions
+## Sessions
 
-With *Run new terminal tabs inside tmux* on, each new tab attaches to its own tmux session named
-`termtabs-...`, and the name is kept in the tab's address. Closing the tab or quitting the browser only
-detaches. Reopening the closed tab, or restoring the browser session, reattaches to the same session with
-everything still running. The settings page lists running TermTabs sessions with buttons to attach to
-or kill each one.
+With *Keep new terminals running when their tabs close* on, each new tab's shell runs in a session named
+`termtabs-...`, and the name is kept in the tab's address. Closing the tab, quitting the browser or
+updating TermTabs only detaches, and everything keeps running. Reopening the closed tab, restoring the
+browser session, or *Attach* in the settings brings the session back with the last 2 MB of its output, so
+scrollback and Find work as before, and full-screen programs such as vim redraw. The tab's icon,
+notifications and new tabs opening in its directory work as in any tab. Closing a session tab never asks
+first.
 
-TermTabs uses your normal tmux and its configuration. Detaching with your tmux prefix and `d` ends the
-tab's connection; press Enter to reattach.
+A session belongs to one tab at a time, so duplicating a session tab moves the session to the copy. A
+session left detached with nothing running ends after the number of days in the settings. The settings page
+lists running sessions with buttons to attach to or kill each one. Sessions don't survive a restart.
 
 ## Security
 
@@ -134,13 +137,14 @@ tab's connection; press Enter to reattach.
 - Only this extension can start the host: Firefox checks the add-on ID and Chromium browsers check the
   extension ID listed in the host manifest. The host never listens on a network port.
 - Web pages can't open or embed the terminal page, because the extension doesn't expose it to websites.
-- The host checks tmux session names against `termtabs-` followed by letters and digits, and passes them to
-  tmux as separate arguments, never through a shell.
+- Sessions listen on Unix sockets in `/tmp/termtabs-<your user id>`. The host refuses that folder unless it
+  is a real folder that only you can use, and only accepts session names of `termtabs-` followed by letters
+  and digits.
 
 ## Development
 
 ```sh
-npm test                  # host tests over the native messaging protocol (tmux tests skip without tmux)
+npm test                  # host tests over the native messaging protocol
 npm run test:e2e          # browser tests in Brave, Chromium or Chrome for Testing (set BROWSER)
 npm run test:e2e:firefox  # browser smoke tests in Firefox (set FIREFOX)
 npm run lint              # web-ext lint

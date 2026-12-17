@@ -33,17 +33,18 @@
             <label class="check"><input id="inheritDirectory" type="checkbox"> Open new terminal tabs in the current terminal's directory</label>
             <label class="check"><input id="copyOnSelect" type="checkbox"> Copy text when it is selected with the mouse</label>
             <label class="check"><input id="notifyWhenDone" type="checkbox"> Notify when a long command finishes while its tab is out of view
-                <small>The tab's icon also shows an amber dot while a command runs and a green one when it finished unseen. Not in tmux tabs.</small></label>
+                <small>The tab's icon also shows an amber dot while a command runs and a green one when it finished unseen.</small></label>
             <label>Long means at least this many seconds <input id="notifyAfterSeconds" type="number" min="0" max="86400" step="1"></label>
             <p>Keyboard shortcut for a new terminal tab: <button type="button" id="shortcuts">Change shortcut</button></p>
         </section>
 
         <section>
-            <h2>tmux sessions</h2>
-            <label class="check"><input id="tmuxSessions" type="checkbox"> Run new terminal tabs inside tmux
-                <small>Each tab attaches to its own tmux session, so closing the tab or quitting the browser only detaches. Reopening the tab, or restoring the browser session, reattaches. Needs tmux installed.</small></label>
+            <h2>Sessions</h2>
+            <label class="check"><input id="keepSessions" type="checkbox"> Keep new terminals running when their tabs close
+                <small>Closing the tab or quitting the browser leaves the shell running. Reopening the tab, restoring the browser session, or Attach below brings it back with its recent output.</small></label>
+            <label>End sessions left detached and idle this many days, 0 for never <input id="sessionExpireDays" type="number" min="0" max="365" step="1"></label>
             <div class="sessions-header">
-                <h3>Detached and running sessions</h3>
+                <h3>Running sessions</h3>
                 <button type="button" id="refresh">Refresh</button>
             </div>
             <p id="sessions-message"></p>

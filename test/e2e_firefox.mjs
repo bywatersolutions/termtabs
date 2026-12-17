@@ -4,11 +4,12 @@
 // FIREFOX to the binary; screenshots go to SCREENSHOT_DIR when set.
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Bidi } from "./bidi.mjs";
+import { endSessions, makeSessionDir } from "./sessions.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const isMac = process.platform === "darwin";
@@ -18,7 +19,6 @@ const debuggingPort = 9334;
 const extensionUuid = "6b1d3c2a-9e4f-4a7b-8c5d-0f2e1a3b4c5d";
 const terminalUrl = `moz-extension://${extensionUuid}/terminal.html`;
 const optionsUrl = `moz-extension://${extensionUuid}/options.html`;
-const hasTmux = spawnSync("sh", ["-c", "command -v tmux"]).status === 0;
 
 // WebDriver key codes
 // WebDriver calls the main Enter key Return; its Enter is the one on the keypad
@@ -147,6 +147,7 @@ async function check(name, body) {
 }
 
 const profile = mkdtempSync(path.join(tmpdir(), "termtabs-e2e-firefox-"));
+const sessionDir = makeSessionDir();
 const preferences = {
     // Pins the extension's moz-extension UUID so the test knows its page URLs
     "extensions.webextensions.uuids": JSON.stringify({ "termtabs@bywatersolutions.com": extensionUuid }),
@@ -166,7 +167,7 @@ const firefox = spawn(
     firefoxPath,
     ["--remote-debugging-port", String(debuggingPort), "--profile", profile, "--no-remote", "about:blank"],
     // BiDi only evaluates script in extension pages when Firefox is started with system access allowed
-    { stdio: "ignore", env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" } },
+    { stdio: "ignore", env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1", TERMTABS_SESSION_DIR: sessionDir } },
 );
 const firefoxExited = new Promise((resolve) => firefox.on("exit", resolve));
 
@@ -413,47 +414,57 @@ try {
         await waitForText(bidi, context, /Could not start the TermTabs host: .+/);
     });
 
-    if (hasTmux) {
-        await check("tmux tabs reattach after closing", async () => {
-            await evaluate(bidi, main, "api.storage.local.set({ tmuxSessions: true })");
-            try {
-                const created = await openTerminalFrom(bidi, main);
-                const url = await waitUntil(async () => {
-                    const href = await evaluate(bidi, created.context, "location.href");
-                    return /session=termtabs-[0-9a-f]+/.test(href) && href;
-                }, "a session name in the URL");
-                await run(bidi, created.context, "export TERMTABS_MARK=kept");
-                await sleep(1000);
-                await bidi.send("browsingContext.close", { context: created.context });
+    await check("session tabs reattach with their output and no replayed answers", async () => {
+        await evaluate(bidi, main, "api.storage.local.set({ keepSessions: true })");
+        let url;
+        try {
+            const created = await openTerminalFrom(bidi, main);
+            url = await waitUntil(async () => {
+                const href = await evaluate(bidi, created.context, "location.href");
+                return /session=termtabs-[0-9a-f]+/.test(href) && href;
+            }, "a session name in the URL");
+            await run(bidi, created.context, "export TERMTABS_MARK=kept; echo kept-$((2+3))");
+            await waitForText(bidi, created.context, /^kept-5$/m);
 
-                const before = await listContexts(bidi);
-                await evaluate(bidi, main, `api.tabs.create({ url: ${JSON.stringify(url)} }).then(() => true)`);
-                const reopened = await waitForTerminal(bidi, before);
-                assert.equal(reopened.url, url);
-                await run(bidi, reopened.context, 'echo "mark=$TERMTABS_MARK;"');
-                await waitForText(bidi, reopened.context, /mark=kept;/);
-                await run(bidi, reopened.context, "tmux kill-session");
+            // The cursor position query is answered now. Answered again on reattach, the reply would reach 'head'.
+            await run(bidi, created.context, "printf '\\e[6n'; read -rs -d R; stty raw -echo; head -c 1 | od -An -tx1; stty sane");
+            await waitUntil(() => evaluate(bidi, created.context, "busy"), "head to start", 5000);
+            await bidi.send("browsingContext.close", { context: created.context });
+        } finally {
+            await evaluate(bidi, main, "api.storage.local.remove('keepSessions')");
+        }
 
-                // Closing the tab before tmux runs the command would only detach, leaving the session behind
-                const name = new URL(url).searchParams.get("session");
-                await waitUntil(() => spawnSync("tmux", ["has-session", "-t", `=${name}`]).status !== 0, "the session to end", 5000);
-                await bidi.send("browsingContext.close", { context: reopened.context });
-            } finally {
-                await evaluate(bidi, main, "api.storage.local.remove('tmuxSessions')");
-            }
-        });
-    }
+        const before = await listContexts(bidi);
+        await evaluate(bidi, main, `api.tabs.create({ url: ${JSON.stringify(url)} }).then(() => true)`);
+        const reopened = (await waitForTerminal(bidi, before)).context;
+        await waitForText(bidi, reopened, /^kept-5$/m);
+        await waitUntil(() => evaluate(bidi, reopened, "busy"), "the busy state of the running command", 5000);
+        await sleep(1000);
+        await keys(bidi, reopened, typing("x"));
+        await waitForText(bidi, reopened, /^ *78 *$/m);
+        await run(bidi, reopened, 'echo "mark=$TERMTABS_MARK;"');
+        await waitForText(bidi, reopened, /mark=kept;/);
+        await run(bidi, reopened, "exit");
+        await waitForText(bidi, reopened, /press Enter to reattach/);
+        await bidi.send("browsingContext.close", { context: reopened });
+    });
 
     await check("options page reaches the host", async () => {
         const before = await listContexts(bidi);
         await evaluate(bidi, main, "api.runtime.openOptionsPage()");
         const { context } = await waitForNewTab(bidi, before, optionsUrl);
-        const message = await waitUntil(
-            () => evaluate(bidi, context, "document.getElementById('sessions-message').textContent"),
-            "the sessions message",
+        // A session left by an earlier check shows the table instead of a message
+        await waitUntil(
+            () =>
+                evaluate(
+                    bidi,
+                    context,
+                    "!document.getElementById('sessions').hidden || document.getElementById('sessions-message').textContent",
+                ),
+            "the sessions list",
         );
-        assert.doesNotMatch(message, /Could not reach/);
-        if (!hasTmux) assert.equal(message, "tmux is not installed.");
+        const message = await evaluate(bidi, context, "document.getElementById('sessions-message').textContent");
+        assert.doesNotMatch(message, /Could not reach|unavailable/);
         await screenshot(bidi, context, "options");
     });
 
@@ -464,6 +475,7 @@ try {
     firefox.kill();
     await firefoxExited;
     rmSync(profile, { recursive: true, force: true });
+    endSessions(sessionDir);
 }
 
 const failed = results.filter((passed) => !passed).length;
