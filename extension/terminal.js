@@ -236,6 +236,11 @@ function isFindShortcut(event) {
     return isMac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
+// Only on macOS, as Ctrl+K belongs to the shell and Ctrl+Shift+K opens Firefox's console
+function isClearShortcut(event) {
+    return isMac && event.key.toLowerCase() === "k" && event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
 async function start() {
     settings = await loadSettings();
 
@@ -351,10 +356,15 @@ addEventListener("beforeunload", (event) => {
 window.addEventListener(
     "keydown",
     (event) => {
-        if (!isFindShortcut(event)) return;
+        if (!isFindShortcut(event) && !isClearShortcut(event)) return;
         event.preventDefault();
         event.stopPropagation();
-        openSearch();
+        if (isFindShortcut(event)) {
+            openSearch();
+        } else if (term.buffer.active.type === "normal") {
+            // Full-screen programs such as vim wouldn't know to redraw
+            term.clear();
+        }
     },
     true,
 );

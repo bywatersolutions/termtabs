@@ -217,6 +217,19 @@ try {
         await waitUntil(() => evaluate(bidi, main, "searchForm.hidden"), "the search bar to close", 3000);
     });
 
+    if (isMac) {
+        await check("Cmd+K clears the screen and scrollback", async () => {
+            await run(bidi, main, "echo clear-$((3+4))-me");
+            await waitForText(bidi, main, /^clear-7-me$/m);
+            await keys(bidi, main, chord([META], "k"));
+            await waitUntil(
+                async () => !(await evaluate(bidi, main, SCREEN_TEXT)).includes("clear-7-me"),
+                "the screen to clear",
+                3000,
+            );
+        });
+    }
+
     await check("selecting text with the mouse copies it", async () => {
         await run(bidi, main, "clear; echo copy-$((3+4))-me");
         await waitForText(bidi, main, /^copy-7-me$/m);

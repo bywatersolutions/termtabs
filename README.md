@@ -19,6 +19,7 @@ vim, tmux, htop, colors, mouse support and resizing.
 - A desktop notification when a long command finishes while its tab is out of view; click it to go back to
   the tab
 - Find in the scrollback (Cmd+F on macOS, Ctrl+Shift+F elsewhere)
+- Clear the screen and scrollback with Cmd+K on macOS
 - Cmd+click (Ctrl+click off macOS) opens links
 - Selecting text with the mouse copies it
 - Optionally, programs can set the clipboard with OSC 52, even over ssh
@@ -90,6 +91,7 @@ messaging hosts; a browser from your distribution's packages or the vendor's own
 |---|---|---|
 | New terminal tab | Cmd+Option+T (Firefox), Option+Shift+T (Chromium) | Alt+Shift+T |
 | Find in scrollback | Cmd+F | Ctrl+Shift+F |
+| Clear the screen and scrollback | Cmd+K | |
 | Open a link | Cmd+click | Ctrl+click |
 | Select in a program that uses the mouse | Option+drag | Shift+drag |
 | Restart after exit | Enter | Enter |

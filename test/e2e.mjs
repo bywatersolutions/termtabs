@@ -345,6 +345,25 @@ try {
         await waitUntil(() => evaluate(main, "searchForm.hidden"), "the search bar to close", 3000);
     });
 
+    if (isMac) {
+        await check("Cmd+K clears the screen and scrollback, but not a full-screen program", async () => {
+            const pressClear = () => key(main, { key: "k", code: "KeyK", keyCode: 75, modifiers: META });
+            await run(main, "seq 1 200; echo clear-$((3+4))-me");
+            await waitForText(main, /^clear-7-me$/m);
+            await pressClear();
+            await waitUntil(async () => !(await evaluate(main, SCREEN_TEXT)).includes("clear-7-me"), "the screen to clear", 3000);
+            assert.equal(await evaluate(main, "term.buffer.active.baseY"), 0, "scrollback was left");
+
+            await run(main, "printf '\\e[?1049h\\e[Hfull-%s\\n\\n' screen; read; printf '\\e[?1049l'");
+            await waitForText(main, /^full-screen/m);
+            await pressClear();
+            await sleep(300);
+            assert.match(await evaluate(main, SCREEN_TEXT), /^full-screen/m);
+            await run(main, "");
+            await waitUntil(() => evaluate(main, "term.buffer.active.type === 'normal'"), "the normal screen", 3000);
+        });
+    }
+
     await check("selecting text with the mouse copies it", async () => {
         await run(main, "clear; echo copy-$((3+4))-me");
         await waitForText(main, /^copy-7-me$/m);
