@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Cmd shortcuts, such as Cmd+V to paste and Cmd+Option+T for a new terminal, work while Claude Code or another
+  program that uses the kitty keyboard protocol is running
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

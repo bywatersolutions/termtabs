@@ -261,6 +261,14 @@ async function start() {
             if (isMac ? event.metaKey : event.ctrlKey) window.open(uri, "_blank", "noopener");
         }),
     );
+    // Under the kitty keyboard protocol xterm.js sends Cmd shortcuts to the program and cancels them, so Cmd+V wouldn't
+    // paste and Cmd+Option+T wouldn't open a terminal. Keys with longer names, such as arrows, still go to the program.
+    term.attachCustomKeyEventHandler((event) => {
+        if (!isMac || !event.metaKey || event.key.length !== 1) return true;
+        // xterm.js selects everything itself, but only without the protocol
+        if (event.type === "keydown" && event.key === "a" && !event.altKey && !event.ctrlKey) term.selectAll();
+        return false;
+    });
     term.open(container);
     applySettings();
     term.focus();

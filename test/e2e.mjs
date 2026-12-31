@@ -456,6 +456,28 @@ try {
         await waitForText(main, /1b +5b +31 +33 +3b +32 +75/);
     });
 
+    if (isMac) {
+        await check("Cmd shortcuts reach the browser while a program uses the kitty keyboard protocol", async () => {
+            // Whatever is on the clipboard must not get into the shell
+            await evaluate(main, "addEventListener('paste', (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true)");
+            await evaluate(main, "window.metaKeys = []; addEventListener('keydown', (e) => e.metaKey && e.key.length === 1 && metaKeys.push(e), true)");
+            await run(main, "clear; stty raw -echo; printf '\\033[>1uready-%s' 8; head -c 1 | od -An -tx1; stty sane; printf '\\033[<u'");
+            await waitForText(main, /^ready-8/m);
+            await key(main, { key: "v", code: "KeyV", keyCode: 86, modifiers: META });
+            await key(main, { key: "†", code: "KeyT", keyCode: 84, modifiers: META | ALT });
+            await key(main, { key: "a", code: "KeyA", keyCode: 65, modifiers: META });
+            await waitUntil(() => evaluate(main, "metaKeys.length === 3"), "the shortcuts", 3000);
+            const cancelled = "metaKeys.filter((e) => e.defaultPrevented).map((e) => e.key).join()";
+            assert.equal(await evaluate(main, cancelled), "");
+            assert.equal(await evaluate(main, "term.hasSelection()"), true, "Cmd+A selected nothing");
+            await evaluate(main, "term.clearSelection()");
+
+            // The program's first byte is the x, so the shortcuts sent it nothing
+            await key(main, { key: "x", code: "KeyX", keyCode: 88, text: "x" });
+            await waitForText(main, /^ready-8 +78 *$/m);
+        });
+    }
+
     await check("OSC 52 copies only with the setting on", async () => {
         const copy = (word) => run(main, `printf '\\e]52;c;%s\\a' "$(printf ${word}-%s 52 | base64)"; echo sent-$((2*3))`);
         await evaluate(main, "copied.length = 0");
