@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
 ### Fixed
 
 - Cmd shortcuts, such as Cmd+V to paste and Cmd+Option+T for a new terminal, work while Claude Code or another
